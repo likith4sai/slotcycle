@@ -1,0 +1,28 @@
+import { test, expect } from '@playwright/test'
+
+test('search, exact quantity, reset, details and keyboard dismissal', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.goto('/')
+  await expect(page.locator('.show')).toHaveCount(6)
+  await expect(page.getByText(/Sample bookings/)).toBeVisible()
+  await page.getByRole('searchbox').fill('river lights')
+  await expect(page.locator('.show')).toHaveCount(2)
+  await page.getByLabel('Seat count').selectOption('2')
+  const item = page.locator('.show')
+  await expect(item).toHaveCount(1)
+  await item.click()
+  await expect(page.getByRole('dialog')).toContainText('G8, G9')
+  await expect(page.getByRole('dialog')).toContainText('₹600')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(item).toBeFocused()
+  await page.getByLabel('Seat count').selectOption('3')
+  await expect(page.getByText(/No shows match/)).toBeVisible()
+  await page.getByRole('button', {name:'Clear filters'}).click()
+  await expect(page.locator('.show')).toHaveCount(6)
+  await page.getByLabel('Show date').selectOption({index:1})
+  await expect(page.locator('.show')).toHaveCount(2)
+  expect(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(errors).toEqual([])
+})

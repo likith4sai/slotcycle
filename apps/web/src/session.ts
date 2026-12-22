@@ -1,0 +1,136 @@
+export type Config = { origin: string, key: string, google: boolean }
+export type Identity = {
+  scope: string
+  kind: 'shared' | 'demo'
+  active: 'member' | 'seeker' | 'holder'
+  actors: { member: string } | { seeker: string, holder: string }
+  idle_until: string | null
+}
+type Session = { access: string, refresh: string, expires: number }
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const invalid = 'Invalid session response. Sign in again.'
+
+export function configuration(url = '', key = '', google = ''): Config | null {
+  if (!url && !key) return null
+  // Local development only. Never send an access token to a configurable remote host.
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):54321\/?$/.test(url) ||
+      !/^sb_publishable_[a-zA-Z0-9_-]+$/.test(key)) throw Error('Local sign-in configuration is invalid.')
+  return { origin: new URL(url).origin, key, google: google === 'true' }
+}
+
+export function parseIdentity(value: unknown): Identity {
+  const data = value as Identity
+  if (!data || !uuid.test(data.scope) || !data.actors) throw Error(invalid)
+  const entries = Object.entries(data.actors)
+  if (entries.some(([,id]) => typeof id !== 'string' || !uuid.test(id))) throw Error(invalid)
+  if (data.kind === 'demo' && 'holder' in data.actors && 'seeker' in data.actors &&
+      data.actors.holder !== data.actors.seeker && entries.length === 2 &&
+      (data.active === 'holder' || data.active === 'seeker') &&
+      typeof data.idle_until === 'string' && Number.isFinite(Date.parse(data.idle_until))) return data
+  if (data.kind === 'shared' && data.active === 'member' && data.idle_until === null &&
+      'member' in data.actors && entries.length === 1) return data
+  throw Error(invalid)
+}
+
+function base64url(bytes: Uint8Array) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+
+export class SessionClient {
+  config: Config
+  storage: Storage
+  prefix: string
+  constructor(config: Config, storage: Storage) {
+    this.config = config
+    this.storage = storage
+    this.prefix = 'slotcycle.auth.v1:' + config.origin
+  }
+
+  get saved(): Session | null {
+    const raw = this.storage.getItem(this.prefix)
+    if (!raw) return null
+    try {
+      const s = JSON.parse(raw)
+      if (typeof s.access === 'string' && typeof s.refresh === 'string' &&
+        Number.isFinite(s.expires)) return s
+    } catch { /* Discard damaged local state. */ }
+    this.storage.removeItem(this.prefix)
+    return null
+  }
+
+  private async post(path: string, body: object, token?: string) {
+    const headers: Record<string,string> = {
+      apikey: this.config.key, 'Content-Type': 'application/json',
+    }
+    if (token) headers.Authorization = 'Bearer ' + token
+    if (path.startsWith('/rest/')) headers['Content-Profile'] = 'api'
+    const response = await fetch(this.config.origin + path, {
+      method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+    })
+    if (!response.ok) {
+      if (response.status === 429) throw Error('Too many attempts. Please try again later.')
+      if (response.status === 401 || response.status === 403) throw Error('Session unavailable. Sign out and try again.')
+      throw Error('Sign-in service unavailable. Please retry.')
+    }
+    if (path.startsWith('/auth/v1/logout')) return null
+    return response.json()
+  }
+
+  private async authenticate(path: string, body: object) {
+    const data = await this.post('/auth/v1/' + path, body)
+    if (!data?.access_token || typeof data.access_token !== 'string' ||
+      !data.refresh_token || typeof data.refresh_token !== 'string' ||
+      !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw Error(invalid)
+    const s = { access: data.access_token, refresh: data.refresh_token, expires: Date.now() + data.expires_in * 1000 }
+    this.storage.setItem(this.prefix, JSON.stringify(s))
+    return s
+  }
+
+  async guest() {
+    if (!this.saved) await this.authenticate('signup', { data: {} })
+    return this.command('open_session')
+  }
+
+  async googleUrl(origin: string) {
+    if (!this.config.google || this.saved) throw Error('Google sign-in unavailable.')
+    const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)))
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+    this.storage.setItem(this.prefix + ':pkce', JSON.stringify({ verifier, created: Date.now() }))
+    const url = new URL('/auth/v1/authorize', this.config.origin)
+    url.search = new URLSearchParams({
+      provider: 'google', redirect_to: origin + '/', code_challenge: base64url(new Uint8Array(digest)),
+      code_challenge_method: 's256',
+    }).toString()
+    return url.toString()
+  }
+
+  async callback(code: string | null) {
+    const key = this.prefix + ':pkce'
+    const raw = this.storage.getItem(key)
+    this.storage.removeItem(key)
+    if (!this.config.google || !raw || !code || this.saved) throw Error('Google sign-in was not completed.')
+    const flow = JSON.parse(raw)
+    if (!flow.verifier || !Number.isFinite(flow.created) || Date.now() - flow.created > 600000)
+      throw Error('Sign-in expired. Please start again.')
+    await this.authenticate('token?grant_type=pkce', { auth_code: code, code_verifier: flow.verifier })
+    return this.command('open_session')
+  }
+
+  async command(action: 'open_session' | 'switch_demo' | 'reset_demo', params = {}) {
+    let session = this.saved
+    if (!session) throw Error('Please sign in again.')
+    if (session.expires <= Date.now() + 30000) {
+      session = await this.authenticate('token?grant_type=refresh_token', { refresh_token: session.refresh })
+    }
+    const response = await this.post('/rest/v1/rpc/' + action, params, session.access)
+    return parseIdentity(response)
+  }
+
+  async signOut() {
+    const session = this.saved
+    this.storage.removeItem(this.prefix)
+    this.storage.removeItem(this.prefix + ':pkce')
+    if (session) await this.post('/auth/v1/logout?scope=local', {}, session.access)
+  }
+}

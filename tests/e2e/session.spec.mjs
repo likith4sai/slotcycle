@@ -1,0 +1,46 @@
+import { test, expect } from '@playwright/test'
+
+test('local session controls with a simulated Supabase endpoint', async ({ page }) => {
+  const scope = crypto.randomUUID()
+  const actors = { seeker: crypto.randomUUID(), holder: crypto.randomUUID() }
+  let active = 'seeker', resets = 0, signups = 0
+  await page.route('http://127.0.0.1:54321/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    const headers = { 'access-control-allow-origin':'*', 'access-control-allow-headers':'*' }
+    if (path.endsWith('/signup')) {
+      signups++
+      return route.fulfill({headers,json:{access_token:'example',refresh_token:'refresh',expires_in:3600}})
+    }
+    if (path.endsWith('/logout')) return route.fulfill({headers,json:{}})
+    expect(req.headers().authorization).toBe('Bearer example')
+    expect(req.headers()['content-profile']).toBe('api')
+    if (path.endsWith('/switch_demo')) {
+      expect(req.postDataJSON()).toEqual({ expected_scope:scope,target_actor:actors.holder })
+      active='holder'
+    } else if (path.endsWith('/reset_demo')) {
+      expect(req.postDataJSON()).toEqual({expected_scope:scope})
+      resets++
+      active='seeker'
+    } else expect(path).toBe('/rest/v1/rpc/open_session')
+    return route.fulfill({headers,json:{kind:'demo',scope:resets ? crypto.randomUUID() : scope,actors,active,idle_until:'2030-01-01T00:00:00Z'}})
+  })
+  await page.goto('http://127.0.0.1:4190/')
+  await page.getByText('Try demo').click()
+  await page.getByText('Switch to holder').click()
+  await expect(page.getByText(/Private demo · Ticket holder/)).toBeVisible()
+  await page.reload()
+  await expect(page.getByText(/Private demo · Ticket holder/)).toBeVisible()
+  await page.getByText('Reset demo').click()
+  await page.getByText('Cancel').click()
+  expect(resets).toBe(0)
+  await page.getByText('Reset demo').click()
+  await page.getByText('Confirm reset').click()
+  await expect(page.getByText(/Private demo · Ticket seeker/)).toBeVisible()
+  expect(resets).toBe(1)
+  expect(signups).toBe(1)
+  await page.getByText('Sign out').click()
+  await expect(page.getByText('Try demo')).toBeEnabled()
+  await expect(page.getByText(/Private demo/)).toHaveCount(0)
+  expect(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
