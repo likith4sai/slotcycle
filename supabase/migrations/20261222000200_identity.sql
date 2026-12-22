@@ -4,8 +4,18 @@ grant slotcycle_identity to postgres;
 create schema sc_internal;
 revoke all on schema sc_internal from public, anon, authenticated;
 grant usage on schema sc_internal to authenticated, slotcycle_identity;
-grant usage on schema private, auth to slotcycle_identity;
-grant execute on function auth.uid(), auth.jwt() to slotcycle_identity;
+grant usage on schema private to slotcycle_identity;
+
+-- PostgREST sets these transaction-local claims after verifying the bearer token.
+-- The worker needs no access to the managed auth schema or its tables.
+create function sc_internal.claims() returns jsonb
+language sql stable security invoker set search_path = ''
+as $ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $;
+create function sc_internal.caller_id() returns uuid
+language sql stable security invoker set search_path = ''
+as $ select nullif(sc_internal.claims()->>'sub', '')::uuid $;
+revoke all on function sc_internal.claims(), sc_internal.caller_id() from public, anon, authenticated;
+grant execute on function sc_internal.claims(), sc_internal.caller_id() to slotcycle_identity;
 
 create table private.scopes (
   id uuid primary key default gen_random_uuid(),
@@ -49,19 +59,19 @@ grant update (active_persona, idle_until) on private.scopes to slotcycle_identit
 grant select, insert on private.actors to slotcycle_identity;
 
 create policy own_demo_scope on private.scopes for all to slotcycle_identity
-  using (kind = 'demo' and guest_uid = auth.uid() and auth.jwt()->'is_anonymous' = 'true'::jsonb)
-  with check (kind = 'demo' and guest_uid = auth.uid() and auth.jwt()->'is_anonymous' = 'true'::jsonb);
+  using (kind = 'demo' and guest_uid = sc_internal.caller_id() and sc_internal.claims()->'is_anonymous' = 'true'::jsonb)
+  with check (kind = 'demo' and guest_uid = sc_internal.caller_id() and sc_internal.claims()->'is_anonymous' = 'true'::jsonb);
 create policy read_shared_scope on private.scopes for select to slotcycle_identity
-  using (kind = 'shared' and auth.jwt()->'is_anonymous' = 'false'::jsonb
-    and auth.jwt() #>> '{app_metadata,provider}' = 'google');
+  using (kind = 'shared' and sc_internal.claims()->'is_anonymous' = 'false'::jsonb
+    and sc_internal.claims() #>> '{app_metadata,provider}' = 'google');
 create policy own_actor on private.actors for all to slotcycle_identity
-  using (uid = auth.uid() and exists (
+  using (uid = sc_internal.caller_id() and exists (
     select 1 from private.scopes s where s.id = scope_id and
-      (s.kind = 'shared' or (s.guest_uid = auth.uid() and s.idle_until > clock_timestamp()))
+      (s.kind = 'shared' or (s.guest_uid = sc_internal.caller_id() and s.idle_until > clock_timestamp()))
   ))
-  with check (uid = auth.uid() and exists (
+  with check (uid = sc_internal.caller_id() and exists (
     select 1 from private.scopes s where s.id = scope_id and
-      (s.kind = 'shared' or (s.guest_uid = auth.uid() and s.idle_until > clock_timestamp()))
+      (s.kind = 'shared' or (s.guest_uid = sc_internal.caller_id() and s.idle_until > clock_timestamp()))
   ));
 
 -- Expose only the invoker wrappers below. The internal function rechecks the
@@ -70,8 +80,8 @@ create function sc_internal.identity_command(op text, expected_scope uuid, targe
 returns jsonb language plpgsql volatile security definer set search_path = ''
 as $$
 declare
-  who uuid := auth.uid();
-  claims jsonb := auth.jwt();
+  who uuid := sc_internal.caller_id();
+  claims jsonb := sc_internal.claims();
   env private.scopes%rowtype;
   selected text;
   result jsonb;
