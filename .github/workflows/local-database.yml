@@ -1,5 +1,17 @@
 name: Disposable Supabase checks
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/**'
+      - 'tests/local-auth.mjs'
+      - 'scripts/local-stack.mjs'
+      - 'apps/web/src/session.ts'
+      - '.github/workflows/local-database.yml'
+concurrency:
+  group: local-db-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -15,7 +27,7 @@ jobs:
         with:
           version: v2.stable
       - name: Start disposable local database and Auth
-        run: supabase start > /dev/null
+        run: supabase start -x studio,imgproxy,inbucket,storage-api,realtime,edge-runtime,logflare,vector,supavisor > /dev/null
       - run: npm run db:verify
       - if: always()
         run: supabase stop --no-backup
