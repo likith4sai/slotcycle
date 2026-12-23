@@ -3,6 +3,37 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare production and development audits
+        run: |
+          npm audit --omit=dev --json > prod.json || test "$?" = 1
+          npm audit --json > full.json || test "$?" = 1
+          node -e 'for (const file of ["prod","full"]) {const a=require("./"+file+".json");console.log(file,a.metadata.vulnerabilities);for(const v of Object.values(a.vulnerabilities))console.log("Finding",v.name,v.severity,v.range,v.fixAvailable)}'
+      - name: Preview a lockfile update in a temporary copy, with scripts disabled
+        run: |
+          candidate=$(mktemp -d)
+          cp package*.json "$candidate/"
+          cd "$candidate"
+          npm audit fix --package-lock-only --ignore-scripts --no-fund --force || test "$?" = 1
+          npm audit --json > result.json || test "$?" = 1
+          node <<'JS'
+          const prev = require(process.env.GITHUB_WORKSPACE + '/package-lock.json').packages
+          const next = require('./package-lock.json').packages
+          console.log('Candidate',require('./result.json').metadata.vulnerabilities)
+          for (const key of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+            if (JSON.stringify(prev[key]) !== JSON.stringify(next[key]))
+              console.log('LockChange', JSON.stringify([key,next[key] || null]))
+          }
+          JS
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 15
