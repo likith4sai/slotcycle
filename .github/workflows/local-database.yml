@@ -42,5 +42,19 @@ jobs:
           npx playwright install chromium --only-shell
       - name: Check two real browser contexts against the disposable stack
         run: node scripts/local-stack.mjs browser
+      - name: Exercise 100 independent approval transactions on the disposable runner
+        run: |
+          python3 -m venv "$RUNNER_TEMP/race"
+          "$RUNNER_TEMP/race/bin/pip" install --only-binary=:all: 'psycopg[binary]==3.2.13'
+          # Only this fresh CI container needs room for 100 simultaneous backends.
+          db=supabase_db_slotcycle
+          docker exec "$db" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres \
+            -c "alter system set max_connections = 150"
+          docker restart "$db"
+          for attempt in {1..40}; do
+            if docker exec "$db" pg_isready -U postgres -d postgres; then break; fi
+            sleep 1
+          done
+          "$RUNNER_TEMP/race/bin/python" -u tests/concurrency/offer_race.py --disposable
       - if: always()
         run: supabase stop --no-backup
