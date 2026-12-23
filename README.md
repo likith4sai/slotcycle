@@ -1,6 +1,6 @@
 # SlotCycle
 
-SlotCycle is a Hyderabad movie-ticket matching simulator. Explore a fictional catalog offline or start a private demo to switch between a ticket seeker and a holder. The backend also supports single-booking reservations. No real tickets, payments or transfers are involved.
+SlotCycle is a Hyderabad movie-ticket matching simulator. Explore a fictional catalog offline or start a private demo to switch between a ticket seeker and a holder. Publish an offer from your wallet, request a seat bundle and complete a simulated handoff. No real tickets, payments or transfers are involved.
 
 [Product and UX](docs/SlotCycle_Phase_1_PRD_UX.md) · [Architecture](docs/SlotCycle_Phase_2_Architecture.md) · [Web checks](https://github.com/likith4sai/slotcycle/actions/workflows/checks.yml) · [Supabase checks](https://github.com/likith4sai/slotcycle/actions/workflows/local-database.yml)
 
@@ -26,7 +26,7 @@ npm run test:e2e
 
 The check command runs ESLint, Node tests, the Phase 2 lock model, strict TypeScript and the Vite production build. Browser tests start the built preview on loopback ports 4189 and 4190 and close it afterwards. Build before running them. Use npm run format for safe ESLint style fixes and apply the checked-in EditorConfig settings. No standalone Prettier dependency. The output folder is apps/web/dist. To inspect that build, use npm run preview.
 
-- apps/web/src/catalog.ts holds the fixture generation, cutoff and discovery rules. The future backend must repeat all authoritative validations.
+- apps/web/src/catalog.ts holds the fixture generation, cutoff and discovery rules. PostgreSQL enforces identity, price caps, deadlines and booking availability.
 - tests/catalog.test.mjs covers the calendar, filtering, sorting and price display. It uses Node's built-in TypeScript support.
 - tests/SlotCycle_Reservation_Model.mjs is the standalone scheduling model. It does not exercise PostgreSQL.
 - tests/e2e/discover.spec.mjs checks browser behaviour at 320, 390 and 1440 pixels.
@@ -50,13 +50,30 @@ npm run dev:local
 
 The first start downloads images and applies migrations on an empty stack. If you already ran an earlier build locally, stop and restart the local services to load the changed Auth config, inspect migration history and apply pending migrations with `supabase migration up --local` before verification. Do not reset an existing database. To stop the development server press Ctrl+C, then use `supabase stop` when finished.
 
+## Phase 4B · wallet and discovery
+
+Start the local stack and web app as above, then choose **Try demo**. Each guest gets an isolated six-booking scenario. Both personas can offer tickets and request someone else's booking.
+
+1. In **Wallet**, choose **Create offer** on the unlisted River Lights booking. Try ₹270.01 to see the face-value limit. Set ₹215.50, review the seat bundle and publish.
+2. Switch to the holder and open **Discover**. Clear any earlier filters. Search for River Lights, open the ₹215.50 result and choose **Request tickets**.
+3. Switch back to the seeker. In **Activity**, review the incoming request and approve it.
+4. Switch to the holder, open **Activity** and confirm the handoff. The booking stays allocated. Use **Reset demo** for another walkthrough.
+
+The initial amounts and seats are fictional. An owner can change the price or withdraw an active offer. Either change closes outstanding requests. The owner must cancel a live hold before editing. Dates and time ranges use Indian Standard Time. The total budget and both time endpoints are inclusive. Each result represents one contiguous seat group.
+
+The `marketplace` command returns owned bookings, other participants’ active listings and activity relevant to the current actor. Discovery filters the current snapshot locally and sorts by showtime, total, then listing ID. The page refreshes on focus and every 30 seconds while visible. Use the refresh control for immediate updates. The current snapshot is intended for a small synthetic catalog. Server pagination and larger-scale search are future work.
+
+Every publication, edit and withdrawal runs under the same booking locks as approvals. The client saves a command key and intent in tab storage before sending. If the response is lost, **Retry safely** reuses the same key after reload. Only the current actor can replay it. Changing roles hides the previous actor’s data. Reset and sign-out discard demo state in the UI.
+
+The [live browser test](tests/browser-local.mjs) covers publication with a lost response, guest isolation and the full request-to-confirmation journey. [API checks](tests/local-offer.mjs) exercise price validation, ownership, retries, stale versions, price edits and withdrawals. [Database checks](supabase/tests/database/wallet.test.sql) validate the shared scenario with two simulated member identities.
+
 ### How to verify guest isolation
 
 See the Phase 3B [database and browser test run](https://github.com/likith4sai/slotcycle/actions/runs/51238642870) and the [clean install, audit and build](https://github.com/likith4sai/slotcycle/actions/runs/51238642843) for commit `198c26e`.
 
 | Check | Evidence |
 | --- | --- |
-| `npm run db:verify` | pgTAP runs 5 schema checks, 21 identity checks and 12 offer checks. It rolls back the test accounts. The HTTP test then runs against local Supabase Auth and PostgREST. |
+| `npm run db:verify` | pgTAP runs 5 schema checks, 21 identity checks, 12 offer checks and 6 wallet checks. It rolls back the test accounts. The HTTP test then runs against local Supabase Auth and PostgREST. |
 | Two anonymous users | Private schemas and anonymous RPC access are denied. One guest cannot switch to another guest's actor or reset the other demo. |
 | Concurrent resets | Two requests target the same demo. Exactly one succeeds. Stale scope and actor IDs fail. Signing out blocks reuse of the old token on the next identity request. |
 | `node scripts/local-stack.mjs browser` | Two independent Chromium contexts at 390 and 1280 pixels verify role switching, reload, reset and sign-out. The other guest keeps the same role throughout. |
@@ -94,7 +111,7 @@ The [database workflow](.github/workflows/local-database.yml) runs on relevant p
 
 ## Phase 4A · single-booking reservations
 
-The guest HTTP test runs the full handoff against Supabase. The catalog screen still shows fictional data and account controls. Reservation buttons, listing publication, linked watches and two-booking swaps are future work.
+The guest HTTP test runs the full handoff against Supabase. The website now supports single-offer reservations. Linked watches and two-booking swaps remain future work.
 
 ### Offer commands
 
