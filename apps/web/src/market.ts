@@ -1,17 +1,20 @@
 import type { Show } from './catalog.ts'
-import { findShows } from './catalog.ts'
+import { cutoff, findShows } from './catalog.ts'
 
 export type Offer = Show & { version:number, status:string }
-export type Booking = Omit<Offer,'id'> & { id:string | null, booking:string, face:number }
-export type Activity = Offer & { listing:string, owner:boolean, reservation:string | null, expires:number | null }
+export type SwapPreferences = {from:string,to:string,near:string,cinemas:string[]}
+export type Booking = Omit<Offer,'id'> & { id:string | null, booking:string, face:number, swapPreferences?:SwapPreferences | null }
+export type Activity = Offer & { listing:string, owner:boolean, reservation:string | null, expires:number | null, counter?:Show | null }
+export type SwapMatch = {own:string,ownVersion:number,other:Offer}
 export type Criteria = {
   movie:string, day:string, count:number, from:string, to:string, max:number | null,
   cinemas:string[], languages:string[], formats:string[], near:string, prefer:string
 }
 export type Watch = {id:string,version:number,criteria:Criteria,muted:boolean,ends:string,matches:{id:string,version:number}[]}
-export type Notice = {id:string,action:string,read:boolean,at:string,watch:string | null,listing:string,proposal:string | null}
+export type Notice = {id:string,action:string,read:boolean,at:string,watch:string | null,listing:string,proposal:string | null,swapOwn?:string}
 export type Snapshot = {
-  watches:Watch[], alerts:Notice[], demand:Record<string,number>, wallet:Booking[], offers:Offer[], activity:Activity[], serverTime:number }
+  watches:Watch[], alerts:Notice[], demand:Record<string,number>, wallet:Booking[], offers:Offer[], activity:Activity[], serverTime:number,
+  swapMatches:SwapMatch[] }
 export type Intent = { action:string, params:Record<string, unknown> }
 
 export function snapshot(raw: unknown) {
@@ -23,7 +26,19 @@ export function snapshot(raw: unknown) {
         !Number.isSafeInteger(row.totalPaise) || !Number.isInteger(row.version) ||
         !Array.isArray(row.seats) || !row.seats.length) throw Error('Invalid booking response.')
   }
-  return data
+  // Older read-only fixtures can omit the additive swap projection.
+  if (data.swapMatches !== undefined && !Array.isArray(data.swapMatches)) throw Error('Invalid swap response.')
+  return {...data,swapMatches:data.swapMatches ?? []}
+}
+
+export function currentSwap(data:Snapshot,match:SwapMatch,now:number) {
+  const own = data.wallet.find(b=>b.id===match.own && b.version===match.ownVersion && b.status==='active' && b.swapPreferences)
+  return own && Math.min(own.startsAt,match.other.startsAt)-cutoff>now ? own : undefined
+}
+
+export function swapLegs(row:Activity) {
+  if (!row.counter) return null
+  return row.owner ? {give:row,receive:row.counter} : {give:row.counter,receive:row}
 }
 
 // Parse decimal strings directly. Multiplying a floating point price can lose a paise.

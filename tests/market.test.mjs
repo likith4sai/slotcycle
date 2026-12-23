@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { paise, splitPrice, discover, blank, snapshot } from '../apps/web/src/market.ts'
+import { paise, splitPrice, discover, blank, snapshot, currentSwap, swapLegs } from '../apps/web/src/market.ts'
 import { sampleShows } from '../apps/web/src/catalog.ts'
 
 test('decimal prices and split previews preserve every paise',()=>{
@@ -26,4 +26,19 @@ test('same-time offers sort by total and then stable identifier',()=>{
   const tie = [{...item,id:'z'},{...item,id:'b',totalPaise:1},{...item,id:'a'}]
   assert.deepEqual(discover(tie,blank,now).map(s=>s.id),['b','a','z'])
   assert.throws(()=>snapshot({serverTime:now,wallet:[],offers:[{}],activity:[]}))
+})
+
+
+test('reciprocal match opens only for the current owned version and both cutoffs',()=>{
+  const now=Date.parse('2026-12-31T08:00:00Z')
+  const [other,original]=sampleShows(now)
+  const own={...original,id:'own',booking:'booking',version:2,status:'active',face:original.totalPaise,
+    swapPreferences:{from:'00:00',to:'23:59',near:'',cinemas:[]}}
+  const match={own:own.id,ownVersion:2,other:{...other,version:1,status:'active'}}
+  const data={wallet:[own],swapMatches:[match]}
+  assert.equal(currentSwap(data,match,now),own)
+  assert.equal(currentSwap(data,{...match,ownVersion:1},now),undefined)
+  assert.equal(currentSwap(data,match,Math.min(own.startsAt,other.startsAt)-900000),undefined)
+  assert.equal(swapLegs({...match.other,counter:own,owner:true}).give.id,other.id)
+  assert.equal(swapLegs({...match.other,counter:own,owner:false}).give.id,own.id)
 })

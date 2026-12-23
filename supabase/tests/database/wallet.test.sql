@@ -58,7 +58,7 @@ select pass('Members can request another member’s listing without access to th
 select pass('Active hold blocks price changes and withdrawal');
 select is((select count(*) from private.bookings b join private.actors a on a.id=b.owner_id
   where a.uid in ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000011')
-    and b.sample_slot is not null),6::bigint,'Two stable three-booking member wallets');
+    and b.sample_slot is not null),8::bigint,'Two stable four-booking member wallets');
 select is((select count(distinct b.sample_block) from private.bookings b join private.actors a on a.id=b.owner_id
   where a.uid in ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000011')),
   2::bigint,'Independent seat blocks for shared members');

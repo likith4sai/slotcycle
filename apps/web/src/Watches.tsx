@@ -118,7 +118,7 @@ export function Watches({data,now,act,open,edit}:Props & {edit:(d:Draft)=>void})
   </>
 }
 
-const labels:Record<string,string>={match:'New match',requested:'Incoming request',approved:'Booking on hold',
+const labels:Record<string,string>={match:'New match',swap_match:'New reciprocal swap',declined:'Swap declined',requested:'Incoming request',approved:'Booking on hold',
   completed:'Handoff completed',expired:'Time expired',cancelled:'Hold cancelled',changed:'Price changed',
   withdrawn:'Offer withdrawn',conflict:'Another request was approved'}
 
@@ -126,7 +126,7 @@ export function Alerts({data,now,visit}:{data:Snapshot,now:number,visit:(n:Notic
   return <><h1>Alerts<span>.</span></h1>
     {!data.alerts.length && <p>No alerts yet. Matches and request updates will appear here.</p>}
     {data.alerts.map(n=>{
-      const source=data.activity.find(a=>a.id===n.proposal) || data.offers.find(s=>s.id===n.listing)
+      const source=data.activity.find(a=>a.id===n.proposal) || data.offers.find(s=>s.id===n.listing) || data.swapMatches.find(m=>m.own===n.swapOwn && m.other.id===n.listing)?.other
       const live=source && source.status==='held' && 'expires' in source && typeof source.expires==='number' && source.expires>now
       return <button key={n.id} className={'notice-row'+(n.read?'':' unread')} onClick={()=>visit(n)}>
         <b>{labels[n.action]} · {source?.title || 'View details'}</b>

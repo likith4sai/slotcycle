@@ -156,3 +156,13 @@ The [first verified race](https://github.com/likith4sai/slotcycle/actions/runs/5
 CI installs the locked dependencies on Linux with package scripts disabled. If you have an older checkout, refresh the installed dependencies with `npm ci --ignore-scripts`. Keep privileged keys outside Vite. The 182 modeled schedules still provide a separate design check. Hosted throughput, public sign-in and production deployment remain unverified.
 
 See [Supabase CLI setup](https://supabase.com/docs/guides/local-development/cli/getting-started) and [Vite static deployment](https://vite.dev/guide/static-deploy.html).
+
+### Phase 4D — Reciprocal swaps
+
+Use the private demo's Last Mile bookings (holder: City Cinema, seeker: North Star). On each wallet, select **List for swap**, choose a time window and optionally rank acceptable cinemas, and publish. Switch roles as needed. Open Watches or Alerts to review a mutual match, propose it, then approve as the opposite role and confirm as the requester. No cash adjustment or issuer transfer is made.
+
+Swap eligibility requires the same film, IST date, language, format, exact contiguous seat count and face value, with a different screening and both time/cinema preferences satisfied. A proposal captures both listing versions; editing or withdrawing closes affected pending proposals. Both legs share one hold, whose deadline is the earlier of five minutes and either show cutoff. Only the requester confirms; either participant cancels. Both legs reopen on expiry/cancellation if individually eligible. Deferred relational constraints forbid missing/extra legs and mismatched release keys; the existing exclusive booking index prevents double allocation.
+
+Match alerts are deduplicated by both listing versions and reconciled on the existing bounded in-app refresh. There is no global assignment, payment, real admission, new service or subscription.
+
+Validation: `supabase/tests/database/swap.test.sql` exercises matching, sale isolation, rollback, two-leg integrity, release, completion and replay. `tests/concurrency/swap_race.py --disposable` exercises actual overlapping proposals in two transactions, and the local browser harness covers the demo journey. These tests require the disposable Supabase stack; do not treat code checks or the abstract scheduler as SQL execution evidence.

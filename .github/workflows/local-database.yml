@@ -55,5 +55,6 @@ jobs:
             sleep 1
           done
           "$RUNNER_TEMP/race/bin/python" -u tests/concurrency/offer_race.py --disposable
+          "$RUNNER_TEMP/race/bin/python" -u tests/concurrency/swap_race.py --disposable
       - if: always()
         run: supabase stop --no-backup

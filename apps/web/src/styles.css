@@ -179,3 +179,11 @@ dialog { max-height: 90dvh; overflow-y: auto; }
   .market-nav .refresh { min-width: 24px; }
   .watch-form .extras { grid-template-columns: 1fr; }
 }
+
+.swap-section { margin-top: 2rem; }
+.swap-section > h2 { margin-bottom: 1rem; font-size: 1.4rem; }
+.swap-leg { border: 1px solid #d9dcd5; border-radius: .75rem; padding: .9rem; margin: .65rem 0; min-width: 0; overflow-wrap: anywhere; }
+.swap-leg > strong { color: #4b6353; font-size: .8rem; }
+.swap-leg h3 { font-size: 1.15rem; font-weight: 700; margin: .25rem 0; }
+.swap-leg p { margin: .25rem 0; }
+.swap-pair { display: grid; gap: .25rem; }

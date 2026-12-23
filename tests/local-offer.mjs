@@ -68,10 +68,10 @@ async function checkWallet(rpc,a,b,seeker,owner,outsider) {
     assert.deepEqual(first.wallet,other.wallet)
     assert.deepEqual(first.offers,other.offers)
   }
-  assert.equal(first.wallet.length,2)
+  assert.equal(first.wallet.length,3)
   assert.equal(first.offers.length,2)
   assert.ok(first.offers.every(o=>!('booking' in o) && !('face' in o)))
-  const booking = first.wallet.find(row=>row.status==='available')
+  const booking = first.wallet.find(row=>row.status==='available' && row.title==='River Lights')
   assert.equal(booking.title,'River Lights')
   const switchTo = target_actor => a.command('switch_demo',{expected_scope:seeker.expected_scope,target_actor})
   await switchTo(owner.expected_actor)
