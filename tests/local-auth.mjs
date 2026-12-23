@@ -1,4 +1,5 @@
 // Local, opt-in integration test. Creates two anonymous users in a disposable stack.
+import { checkOffer } from './local-offer.mjs'
 import assert from 'node:assert/strict'
 import { configuration, SessionClient } from '../apps/web/src/session.ts'
 
@@ -45,6 +46,7 @@ try {
   for (const ctx of repeat) assert.deepEqual(ctx.actors,first.actors)
   await denied(b.command('switch_demo',{expected_scope:second.scope,target_actor:first.actors.holder}))
   await denied(b.command('reset_demo',{expected_scope:first.scope}))
+  const verifyReset = await checkOffer(config,a,b,first,second)
   const switched = await a.command('switch_demo',{expected_scope:first.scope,target_actor:first.actors.holder})
   assert.equal(switched.active,'holder')
   // Two windows reset the same generation. Exactly one transition can win.
@@ -58,6 +60,7 @@ try {
   const next = winners[0].value
   assert.equal((await a.command('open_session')).scope, next.scope)
   await denied(a.command('switch_demo',{expected_scope:next.scope,target_actor:first.actors.holder}))
+  await verifyReset(next)
   assert.notEqual(next.scope,first.scope)
   assert.equal(next.active,'seeker')
   await denied(a.command('reset_demo',{expected_scope:first.scope}))
