@@ -1,6 +1,6 @@
 # SlotCycle
 
-SlotCycle is a Hyderabad movie-ticket matching simulator. Explore a fictional catalog offline or start a private demo to switch between a ticket seeker and a holder. The current build covers discovery and identity. No real tickets, payments or transfers are involved.
+SlotCycle is a Hyderabad movie-ticket matching simulator. Explore a fictional catalog offline or start a private demo to switch between a ticket seeker and a holder. The backend also supports single-booking reservations. No real tickets, payments or transfers are involved.
 
 [Product and UX](docs/SlotCycle_Phase_1_PRD_UX.md) · [Architecture](docs/SlotCycle_Phase_2_Architecture.md) · [Web checks](https://github.com/likith4sai/slotcycle/actions/workflows/checks.yml) · [Supabase checks](https://github.com/likith4sai/slotcycle/actions/workflows/local-database.yml)
 
@@ -33,7 +33,7 @@ The check command runs ESLint, Node tests, the Phase 2 lock model, strict TypeSc
 - docs contains the original product requirements and architecture baseline. These describe future features as well as current scope.
 - The [web workflow](.github/workflows/checks.yml) checks builds, tests and dependencies on pushes and pull requests. Audit findings rated high or critical fail the job.
 
-## Phase 3B · local identity checks
+## Local Supabase checks
 
 Use Docker with Linux containers and a disposable local Supabase project. Install the official Supabase CLI on PATH. CI pins CLI 2.122.1 and PostgreSQL 17. Run the Node and Chromium installation steps above first. The repository already includes the Supabase configuration. No initialization or hosted project link is needed.
 
@@ -56,7 +56,7 @@ See the Phase 3B [database and browser test run](https://github.com/likith4sai/s
 
 | Check | Evidence |
 | --- | --- |
-| `npm run db:verify` | pgTAP runs 5 schema checks and 21 identity checks. It rolls back the test accounts. The HTTP test then runs against local Supabase Auth and PostgREST. |
+| `npm run db:verify` | pgTAP runs 5 schema checks, 21 identity checks and 12 offer checks. It rolls back the test accounts. The HTTP test then runs against local Supabase Auth and PostgREST. |
 | Two anonymous users | Private schemas and anonymous RPC access are denied. One guest cannot switch to another guest's actor or reset the other demo. |
 | Concurrent resets | Two requests target the same demo. Exactly one succeeds. Stale scope and actor IDs fail. Signing out blocks reuse of the old token on the next identity request. |
 | `node scripts/local-stack.mjs browser` | Two independent Chromium contexts at 390 and 1280 pixels verify role switching, reload, reset and sign-out. The other guest keeps the same role throughout. |
@@ -82,7 +82,7 @@ Set VITE_GOOGLE_LOGIN=true for the web app. Restart Supabase and Vite. Use Conti
 ### Access boundary
 
 - Guests and members both use the `authenticated` database role. PostgREST verifies the token and supplies transaction-local claims. The restricted identity function checks the subject, session ID and boolean anonymous status against Auth through `private.current_subject`. An expired, suspended, deleted or signed-out identity cannot open a session. Only the signed provider claim can authorize Google membership. User-editable metadata grants no privileges.
-- The exposed `api` schema provides `open_session`, `switch_demo` and `reset_demo`. A restricted non-login role runs the internal function against forced RLS policies. Clients get no table access. The public catalog remains synthetic and independent of actor state.
+- The `api` schema exposes `open_session`, `switch_demo`, `reset_demo` and the offer commands below. Restricted non-login roles execute the internal functions under forced row-level security. Clients get no table access. The public catalog remains synthetic and independent of actor state.
 - A guest gets exactly two personas inside one private scope. Switching and resetting use the caller's own locked scope. A reset rotates the scope ID and invalidates earlier mutation targets. A repeated reset with the old ID fails closed. Reload after an uncertain response. A Google member gets one actor in the shared sample scope.
 - The demo has a 24-hour idle deadline, extended by successful identity commands. Expired demos reject further use. Sign out and start a fresh demo. Access and refresh tokens live in per-tab sessionStorage, which is readable by same-origin scripts. Refresh happens before a command when necessary. Sign-out clears tab state even on network loss. Failed remote logout does not guarantee server revocation.
 - Commands go directly to local GoTrue and PostgREST over fetch. No SDK or extra production package was installed. The mocked browser suite runs against a second loopback Vite instance on port 4190 with a fixture key. It cannot certify actual OAuth, SQL grants, RLS or HTTP compatibility.
@@ -92,8 +92,37 @@ The [database workflow](.github/workflows/local-database.yml) runs on relevant p
 
 [Supabase configuration](https://supabase.com/docs/guides/local-development/cli/config), [database tests](https://supabase.com/docs/guides/database/testing), [anonymous users](https://supabase.com/docs/guides/auth/auth-anonymous), [Session revocation](https://supabase.com/docs/guides/auth/sessions), [Google provider](https://supabase.com/docs/guides/auth/social-login/auth-google), [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow), [PostgreSQL row security](https://www.postgresql.org/docs/17/ddl-rowsecurity.html).
 
+## Phase 4A · single-booking reservations
+
+The guest HTTP test runs the full handoff against Supabase. The catalog screen still shows fictional data and account controls. Reservation buttons, listing publication, linked watches and two-booking swaps are future work.
+
+### Offer commands
+
+Call the `api` schema through PostgREST with an authenticated session. Pass `expected_scope` and `expected_actor` from the current identity. They guard against a stale tab after a reset or persona change. The server authorizes the caller again after waiting for locks.
+
+| Command | Caller and effect |
+| --- | --- |
+| `demo_offer` | A guest can load one private two-seat fixture. The total is ₹450 against ₹500 face value. Reopening keeps the original show time. |
+| `request_offer` | A seeker submits a listing ID and version. A repeated pending request returns its existing proposal. |
+| `approve_proposal` | Only the holder can approve a proposal at its expected version. The same transaction closes competing requests, records events and queues alerts. |
+| `confirm_reservation` | Only the original requester can complete a hold strictly before expiry. Its allocation stays exclusive. |
+| `cancel_reservation` | Either participant can release an uncompleted hold. An eligible listing reopens without promoting another request. |
+| `reservation_status` | Either participant can read current status and server time. Expired holds appear expired even when reconciliation has yet to run. |
+
+For a mutation, send the target ID, `expected_version` and one UUID `command_key` per user intent. Reuse that key and the same input after an uncertain response. A replay returns the original result. Check current status separately. Reusing a key for different input returns `KEY_REUSED`.
+
+A transaction locks the booking first, then the listing, affected proposals and hold. It reads the clock after lock waits. Holds end at the earlier of five minutes from approval and 15 minutes before the show. A booking-level unique index prevents double allocation. A deferred foreign key requires a matching allocation and release time at commit. A late confirmation commits expiry cleanup and returns `HOLD_EXPIRED`.
+
+### Reproduce the database race
+
+Run [Disposable Supabase checks](https://github.com/likith4sai/slotcycle/actions/workflows/local-database.yml) manually or push a relevant change. The job provisions an isolated database and discards it afterward. It raises the connection limit to 150 only inside the disposable CI container. Do not run the race on a shared or hosted database.
+
+[The race test](tests/concurrency/offer_race.py) creates an owner, 100 synthetic members and 100 distinct pending requests through the SQL API. Each approval uses an independent connection and a distinct key under the authenticated role. The coordinator holds a booking lock until PostgreSQL reports all 100 sessions waiting. Every transaction must finish successfully at the transport layer.
+
+The [first verified race](https://github.com/likith4sai/slotcycle/actions/runs/51241110128) recorded all 100 backends waiting, with zero transport errors or retries. The harness checks one hold, one allocation, one approval event, 99 closed conflicts, no pending requests and 100 receipts. Separate tests cover cancellation racing confirmation, concurrent replay and a request blocked until after cutoff. This measures database correctness under contention. The SQL race uses simulated claims. [The HTTP test](tests/local-offer.mjs) uses real local anonymous sessions.
+
 ## Reproducibility and limits
 
-CI installs the locked dependencies on Linux with package scripts disabled. If you have an older checkout, refresh the installed dependencies with `npm ci --ignore-scripts`. Keep privileged keys outside Vite. The current concurrency test exercises demo resets. The 182 modeled reservation schedules are a design check. Live booking allocation, swaps and hosted deployment remain future work.
+CI installs the locked dependencies on Linux with package scripts disabled. If you have an older checkout, refresh the installed dependencies with `npm ci --ignore-scripts`. Keep privileged keys outside Vite. The 182 modeled schedules still provide a separate design check. Hosted throughput, public sign-in and production deployment remain unverified.
 
 See [Supabase CLI setup](https://supabase.com/docs/guides/local-development/cli/getting-started) and [Vite static deployment](https://vite.dev/guide/static-deploy.html).

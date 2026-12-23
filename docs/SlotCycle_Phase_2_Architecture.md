@@ -188,7 +188,7 @@ Lifecycle: 1/100 serial approvals, retries, key conflict, no partial swap, durab
 Boundaries: before/at/after earliest cutoff, five-minute timeout, reopening and cancellation passed
 ```
 
-**Meaning of the evidence.** The model enumerates 182 complete schedules for six small combinations of exclusive booking locks, validation and atomic commit. “Unsafe” detects double allocation or an unprocessed disjoint candidate. Negative controls deliberately remove locking or use inconsistent ordering. The lifecycle checks inject time and execute approvals sequentially. They assume atomic updates. This is not a PostgreSQL benchmark, a proof for every workload or a test of the SQL implementation. There was no local PostgreSQL executable available and Docker Desktop's engine was unreachable. No migration has run.
+**Meaning of the evidence.** The model enumerates 182 complete schedules for six small combinations of exclusive booking locks, validation and atomic commit. “Unsafe” detects double allocation or an unprocessed disjoint candidate. Negative controls deliberately remove locking or use inconsistent ordering. The lifecycle checks inject time and execute approvals sequentially. They assume atomic updates. This is not a PostgreSQL benchmark, a proof for every workload or a test of the SQL implementation. Phase 4A adds a separate [PostgreSQL test](../tests/concurrency/offer_race.py). Its [first verified run](https://github.com/likith4sai/slotcycle/actions/runs/51241110128) observed 100 blocked approval transactions, one hold, one allocation, 99 closed conflicts and no pending requests. It covers single offers only.
 
 | Phase 1 gate | Required test before claiming success |
 | --- | --- |
