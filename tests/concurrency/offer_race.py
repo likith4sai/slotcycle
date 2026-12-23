@@ -289,7 +289,11 @@ def main():
         approval_race(db, scope, owner, buyers)
         replay_race(db, scope, owner, buyers[0])
         late_confirm(db, scope, owner, buyers[0])
-        watch_race(db, scope, buyers[:5], buyers[5])
+        # A09 participants already have request and conflict alerts. Use a clean
+        # inbox so this scenario can assert the total, including unexpected alerts.
+        with db.transaction():
+            members = [member(db, scope) for _ in range(6)]
+        watch_race(db, scope, members[:5], members[5])
 
 
 if __name__ == "__main__":
