@@ -49,5 +49,5 @@ export function findShows(shows: readonly Show[], query: string, date: string, c
     (!date || showDay(show.startsAt) === date) &&
     (!count || String(show.seats.length) === count) &&
     [show.title, show.theatre, show.language].some(field => field.toLowerCase().includes(term))
-  ).sort((a, b) => a.startsAt - b.startsAt || a.id.localeCompare(b.id))
+  ).sort((a, b) => a.startsAt - b.startsAt || a.totalPaise - b.totalPaise || a.id.localeCompare(b.id))
 }

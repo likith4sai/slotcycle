@@ -83,6 +83,7 @@ export class SessionClient {
       !data.refresh_token || typeof data.refresh_token !== 'string' ||
       !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw Error(invalid)
     const s = { access: data.access_token, refresh: data.refresh_token, expires: Date.now() + data.expires_in * 1000 }
+    if ('refresh_token' in body && body.refresh_token !== this.saved?.refresh) throw Error(invalid)
     this.storage.setItem(this.prefix, JSON.stringify(s))
     return s
   }
@@ -118,13 +119,17 @@ export class SessionClient {
   }
 
   async command(action: 'open_session' | 'switch_demo' | 'reset_demo', params = {}) {
+    return parseIdentity(await this.rpc(action, params))
+  }
+
+  async rpc(action: string, params: object): Promise<unknown> {
+    if (!/^[a-z_]+$/.test(action)) throw Error('Invalid action.')
     let session = this.saved
     if (!session) throw Error('Please sign in again.')
     if (session.expires <= Date.now() + 30000) {
       session = await this.authenticate('token?grant_type=refresh_token', { refresh_token: session.refresh })
     }
-    const response = await this.post('/rest/v1/rpc/' + action, params, session.access)
-    return parseIdentity(response)
+    return this.post('/rest/v1/rpc/' + action, params, session.access)
   }
 
   async signOut() {

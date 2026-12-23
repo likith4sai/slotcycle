@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { configuration, SessionClient } from './session.ts'
+import type { ReactNode } from 'react'
 import type { Identity } from './session.ts'
 
 function setup() {
@@ -19,7 +20,9 @@ if (returning) history.replaceState(null, '', location.pathname)
 // StrictMode can remount the view. A one-use OAuth code must be exchanged only once.
 let startup: Promise<Identity> | undefined
 
-export function Account() {
+type Props = { preview: ReactNode, children: (client: SessionClient, identity: Identity) => ReactNode }
+
+export function Account({ preview,children }: Props) {
   const [identity, setIdentity] = useState<Identity | null>(null)
   const [busy, setBusy] = useState(Boolean(client && (returning || client.saved)))
   const [error, setError] = useState('')
@@ -35,8 +38,8 @@ export function Account() {
     return () => { current = false }
   }, [])
 
-  if (client === null) return null
-  if (!client) return <p role="status">Local sign-in is unavailable. Preview only.</p>
+  if (client === null) return preview
+  if (!client) return <><p role="status">Local sign-in is unavailable. Preview only.</p>{preview}</>
 
   async function run(action: () => Promise<Identity | null>, logout = false) {
     setBusy(true)
@@ -44,7 +47,11 @@ export function Account() {
     setConfirm(false)
     if (logout) setIdentity(null)
     try {
-      setIdentity(await action())
+      const nextIdentity = await action()
+      if (identity && nextIdentity?.scope !== identity.scope) {
+        for (const id of Object.values(identity.actors)) sessionStorage.removeItem('offer:' + identity.scope + ':' + id)
+      }
+      setIdentity(nextIdentity)
     } catch {
       setIdentity(null)
       setError(logout ? 'Signed out in this tab. Server logout could not be confirmed.' :
@@ -60,7 +67,7 @@ export function Account() {
   const next = demo?.active === 'holder' ? 'seeker' : 'holder'
   const other = demo && 'holder' in demo.actors ? demo.actors[next] : null
 
-  return <section className="account" aria-label="Session" aria-busy={busy}>
+  return <><section className="account" aria-label="Session" aria-busy={busy}>
     <div aria-live="polite">
       {busy ? 'Checking session…' : identity ?
         <b>{demo ? 'Private demo · ' + (demo.active === 'holder' ? 'Ticket holder' : 'Ticket seeker') :
@@ -93,4 +100,6 @@ export function Account() {
     </fieldset>
     {error && <p className="w-full" role="alert">{error}</p>}
   </section>
+    {busy ? null : identity ? children(auth,identity) : preview}
+  </>
 }
