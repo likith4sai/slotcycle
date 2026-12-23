@@ -10,9 +10,8 @@ on:
       - 'tests/local-offer.mjs'
       - 'tests/concurrency/**'
       - 'tests/browser-local.mjs'
-      - 'apps/web/src/Account.tsx'
+      - 'apps/web/src/**'
       - 'scripts/local-stack.mjs'
-      - 'apps/web/src/session.ts'
       - '.github/workflows/local-database.yml'
 concurrency:
   group: local-db-${{ github.ref }}

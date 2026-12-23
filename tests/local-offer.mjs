@@ -20,6 +20,7 @@ export async function checkOffer(config,a,b,first,second) {
   const seeker = {expected_scope:first.scope, expected_actor:first.actors.seeker}
   const owner = {...seeker, expected_actor:first.actors.holder}
   const outsider = {expected_scope:second.scope,expected_actor:second.actors.seeker}
+  await checkWallet(rpc,a,b,seeker,owner,outsider)
   const demo = await rpc(a,'demo_offer',seeker)
   assert.equal(demo.status,'active')
   assert.equal(demo.seat_count,2)
@@ -58,4 +59,46 @@ export async function checkOffer(config,a,b,first,second) {
       ...ref,expected_scope:next.scope,expected_actor:next.actors.seeker,
     })).code,'NO_LONGER_AVAILABLE')
   }
+}
+
+async function checkWallet(rpc,a,b,seeker,owner,outsider) {
+  const load = (actor=seeker,client=a) => rpc(client,'marketplace',actor)
+  const [first,second] = await Promise.all([load(),load()])
+  assert.deepEqual(first.wallet,second.wallet)
+  assert.equal(first.wallet.length,2)
+  assert.equal(first.offers.length,2)
+  assert.ok(first.offers.every(o=>!('booking' in o) && !('face' in o)))
+  const booking = first.wallet.find(row=>row.status==='available')
+  assert.equal(booking.title,'River Lights')
+  const body = {...seeker,booking_id:booking.booking,expected_version:0}
+  const publish = total_paise => rpc(a,'publish_listing',{...body,total_paise,command_key:randomUUID()})
+  for (const price of [-1,0,booking.face+1]) assert.equal((await publish(price)).code,'INVALID_PRICE')
+  const intent = {...body,command_key:randomUUID(),total_paise:booking.face}
+  assert.equal((await rpc(b,'publish_listing',{...intent,...outsider})).code,'NO_LONGER_AVAILABLE')
+  const [one,two] = await Promise.all([rpc(a,'publish_listing',intent),rpc(a,'publish_listing',intent)])
+  assert.deepEqual(one,two)
+  assert.equal(one.status,'active')
+  assert.equal((await publish(1)).code,'STALE_VERSION')
+  assert.equal((await rpc(a,'publish_listing',{...intent,total_paise:10})).code,'KEY_REUSED')
+  assert.ok(!(await load(outsider,b)).offers.some(o=>o.id===one.listing_id))
+  const switchTo = target_actor => a.command('switch_demo',{expected_scope:seeker.expected_scope,target_actor})
+  await switchTo(owner.expected_actor)
+  const view = await load(owner)
+  assert.equal(view.offers.find(o=>o.id===one.listing_id).totalPaise,booking.face)
+  assert.equal((await rpc(a,'revise_listing',{...intent,...owner,expected_version:1,command_key:randomUUID()})).code,'NO_LONGER_AVAILABLE')
+  const request = await rpc(a,'request_offer',{...owner,listing_id:one.listing_id,expected_version:1,command_key:randomUUID()})
+  assert.equal(request.status,'pending')
+  await switchTo(seeker.expected_actor)
+  const revised = await rpc(a,'revise_listing',{...body,total_paise:1,expected_version:1,command_key:randomUUID()})
+  assert.equal(revised.version,2)
+  assert.equal((await load()).activity.find(p=>p.id===request.proposal_id).status,'changed')
+  const withdraw = expected_version => rpc(a,'withdraw_listing',{...body,expected_version,command_key:randomUUID()})
+  assert.equal((await withdraw(1)).code,'STALE_VERSION')
+  assert.equal((await withdraw(2)).status,'withdrawn')
+  await switchTo(owner.expected_actor)
+  assert.ok(!(await load(owner)).offers.some(o=>o.id===one.listing_id))
+  await switchTo(seeker.expected_actor)
+  assert.equal((await rpc(a,'publish_listing',{...intent,expected_version:3,command_key:randomUUID()})).version,4)
+  assert.equal((await withdraw(4)).status,'withdrawn')
+  console.log('PASS: private wallets, price limits, versioning, concurrent publish, discovery, edit and withdrawal')
 }
