@@ -28,7 +28,7 @@ try {
   const check = (page,role) => expect(page.getByText('Private demo · Ticket ' + role)).toBeVisible({timeout:15000})
   const card = (page,title) => page.locator('.show').filter({hasText:title})
   const action = (scope,name) => scope.getByRole('button',{name,exact:true}).click({timeout:12000})
-  const fit = async page => expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  const fit = async page => expect(await page.locator('html').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
   await click(a,'List tickets')
   const wallet = card(a,'River Lights')
   await action(wallet,'Create offer')

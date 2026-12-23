@@ -63,8 +63,11 @@ export async function checkOffer(config,a,b,first,second) {
 
 async function checkWallet(rpc,a,b,seeker,owner,outsider) {
   const load = (actor=seeker,client=a) => rpc(client,'marketplace',actor)
-  const [first,second] = await Promise.all([load(),load()])
-  assert.deepEqual(first.wallet,second.wallet)
+  const [first,...others] = await Promise.all(Array.from({length:6},()=>load()))
+  for (const other of others) {
+    assert.deepEqual(first.wallet,other.wallet)
+    assert.deepEqual(first.offers,other.offers)
+  }
   assert.equal(first.wallet.length,2)
   assert.equal(first.offers.length,2)
   assert.ok(first.offers.every(o=>!('booking' in o) && !('face' in o)))
