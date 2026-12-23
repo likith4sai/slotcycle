@@ -1,5 +1,5 @@
 begin;
-select plan(14);
+select plan(21);
 select ok(not has_function_privilege('anon','api.open_session()','execute'), 'Unauthenticated RPC denied');
 select ok(not has_table_privilege('authenticated','private.actors','SELECT'), 'No client table reads');
 select ok(not has_table_privilege('authenticated','private.scopes','UPDATE'), 'No client scope updates');
@@ -99,12 +99,20 @@ begin
   perform set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000001","session_id":"10000000-0000-4000-8000-000000000001","is_anonymous":true}',true);
   if (select count(*) from private.scopes) <> 1 or (select count(*) from private.actors) <> 2
     then raise exception 'unexpected RLS visibility'; end if;
+  update private.scopes set active_persona = 'holder'
+    where guest_uid <> '00000000-0000-4000-8000-000000000001'::uuid;
+  if found then raise exception 'foreign mutation visible'; end if;
+  begin
+    insert into private.scopes(kind,guest_uid,active_persona,idle_until)
+      values ('demo','00000000-0000-4000-8000-000000000003','seeker',now()+interval '1 hour');
+    raise exception 'foreign demo created';
+  exception when insufficient_privilege then null; end;
   update private.scopes set idle_until = clock_timestamp() - interval '1 minute';
   if exists (select 1 from private.actors) then raise exception 'expired actors still visible'; end if;
 end
 $test$;
 reset role;
-select pass('Worker RLS hides unrelated and expired actors');
+select pass('Worker RLS isolates reads and writes and hides expired actors');
 set local role authenticated;
 do $test$
 begin
@@ -145,5 +153,27 @@ end
 $test$;
 reset role;
 select pass('Missing, foreign and wrong-account-type session claims rejected');
+-- Even the restricted worker cannot read whole Auth tables or create objects.
+select ok(not has_table_privilege('slotcycle_identity','auth.users','SELECT')
+  and not has_table_privilege('slotcycle_identity','auth.sessions','SELECT'),
+  'No direct worker access to Auth records');
+select ok(not has_schema_privilege('slotcycle_identity','sc_internal','CREATE')
+  and not has_schema_privilege('slotcycle_identity','private','CREATE')
+  and not pg_has_role('authenticated','slotcycle_identity','MEMBER'),
+  'Clients cannot become the worker and the worker cannot create objects');
+
+-- Confirm the same verified subject disappears immediately as each server-side
+-- condition changes. All changes use the rollback-only second guest fixture.
+set local request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","session_id":"10000000-0000-4000-8000-000000000002","is_anonymous":true}';
+select is(sc_internal.caller_id(), '00000000-0000-4000-8000-000000000002'::uuid, 'Active session resolves the correct guest');
+update auth.sessions set not_after = statement_timestamp() where id = '10000000-0000-4000-8000-000000000002';
+select ok(sc_internal.caller_id() is null, 'Expired Auth session is rejected');
+update auth.sessions set not_after = null where id = '10000000-0000-4000-8000-000000000002';
+update auth.users set banned_until = now()+interval '1 day' where id = '00000000-0000-4000-8000-000000000002';
+select ok(sc_internal.caller_id() is null, 'Suspended account is rejected');
+update auth.users set banned_until = null, deleted_at = now() where id = '00000000-0000-4000-8000-000000000002';
+select ok(sc_internal.caller_id() is null, 'Soft-deleted account is rejected');
+update auth.users set deleted_at = null where id = '00000000-0000-4000-8000-000000000002';
+select is(sc_internal.caller_id(), '00000000-0000-4000-8000-000000000002'::uuid, 'Active account resolves again after restoring eligibility');
 select * from finish();
 rollback;

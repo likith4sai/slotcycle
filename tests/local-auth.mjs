@@ -16,11 +16,31 @@ const a = client(), b = client()
 async function denied(action) {
   await assert.rejects(action, /Session unavailable/)
 }
+// Send requests through the same loopback API as the UI. A missing endpoint
+// and a denied schema have different expected responses from PostgREST.
+async function expectDenied(path, profile, token, statuses) {
+  const rpc = path.startsWith('rpc/')
+  const headers = {
+    apikey:config.key, 'Content-Type':'application/json',
+    [rpc ? 'Content-Profile' : 'Accept-Profile']:profile,
+  }
+  if (token) headers.Authorization = 'Bearer ' + token
+  const response = await fetch(config.origin + '/rest/v1/' + path, {
+    method:rpc ? 'POST' : 'GET', headers, body:rpc ? '{}' : undefined,
+    redirect:'error', signal:AbortSignal.timeout(10000),
+  })
+  assert.ok(statuses.includes(response.status), profile + '/' + path + ' returned ' + response.status)
+  await response.body?.cancel()
+}
 try {
   const [first, second] = await Promise.all([a.guest(), b.guest()])
   assert.equal(first.kind,'demo')
   assert.equal(second.kind,'demo')
   assert.notEqual(first.scope,second.scope)
+  await expectDenied('rpc/open_session','api',null,[401,403])
+  await expectDenied('actors','private',a.saved.access,[406])
+  await expectDenied('scopes','api',b.saved.access,[404])
+  await expectDenied('rpc/identity_command','sc_internal',a.saved.access,[406])
   const repeat = await Promise.all([a.command('open_session'), a.command('open_session')])
   for (const ctx of repeat) assert.deepEqual(ctx.actors,first.actors)
   await denied(b.command('switch_demo',{expected_scope:second.scope,target_actor:first.actors.holder}))
@@ -47,15 +67,10 @@ try {
   const oldToken = a.saved.access
   await a.signOut()
   assert.equal(a.saved,null)
-  const res = await fetch(config.origin + '/rest/v1/rpc/open_session', {
-    method:'POST', headers:{apikey:config.key,Authorization:'Bearer '+oldToken,
-      'Content-Profile':'api','Content-Type':'application/json'},
-    body:'{}', redirect:'error', signal:AbortSignal.timeout(10000),
-  })
-  assert.ok([401,403].includes(res.status), 'Server must reject the signed-out guest')
+  await expectDenied('rpc/open_session','api',oldToken,[401,403])
   assert.deepEqual((await b.command('open_session')).actors,second.actors)
 } finally {
   const outcomes = await Promise.allSettled([a.signOut(),b.signOut()])
   assert.ok(outcomes.every(o=>o.status === 'fulfilled'),'Could not confirm local logout')
 }
-console.log('PASS: real local GoTrue / PostgREST guest isolation, switch, concurrent reset, stale scope and server-side logout')
+console.log('PASS: real local GoTrue / PostgREST schema restrictions, guest isolation, switch, concurrent reset, stale scope and server-side logout')
