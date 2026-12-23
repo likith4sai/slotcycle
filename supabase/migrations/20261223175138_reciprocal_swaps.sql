@@ -76,7 +76,8 @@ begin
    2,48000,b.sample_block
  from private.bookings b
  where b.scope_id=sid and b.sample_slot=4
-   and (b.owner_id=actor or exists(select from private.actors a where a.scope_id=sid and a.id=actor and a.persona='seeker'))
+   and exists(select from private.actors a where a.scope_id=sid and a.id=actor
+     and (a.persona='seeker' or (a.persona='member' and b.owner_id=actor)))
  on conflict do nothing;
 end
 $$;

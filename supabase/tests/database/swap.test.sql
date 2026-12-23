@@ -21,6 +21,10 @@ declare f swap_fixture; c jsonb:='{"from":"00:00","to":"23:59","near":"","cinema
 begin
  select * into strict f from swap_fixture;
  perform api.marketplace(f.sid,f.seeker);
+ perform api.switch_demo(f.sid,f.holder);
+ perform api.marketplace(f.sid,f.holder);
+ if exists(select from private.bookings where scope_id=f.sid and owner_id=f.holder and sample_slot=7) then raise exception 'Alternate fixture leaked into holder wallet'; end if;
+ perform api.switch_demo(f.sid,f.seeker);
  select id into strict f.a from private.bookings where scope_id=f.sid and owner_id=f.seeker and sample_slot=7;
  select id into strict f.b from private.bookings where scope_id=f.sid and owner_id=f.holder and sample_slot=4;
  result:=api.swap_command(f.sid,f.seeker,'publish',jsonb_build_object('booking',f.a,'version',0,'criteria',c),gen_random_uuid());
