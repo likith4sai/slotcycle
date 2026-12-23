@@ -10,10 +10,10 @@ grant usage on schema private to slotcycle_identity;
 -- The worker needs no access to the managed auth schema or its tables.
 create function sc_internal.claims() returns jsonb
 language sql stable security invoker set search_path = ''
-as $ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $;
+as $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
 create function sc_internal.caller_id() returns uuid
 language sql stable security invoker set search_path = ''
-as $ select nullif(sc_internal.claims()->>'sub', '')::uuid $;
+as $$ select nullif(sc_internal.claims()->>'sub', '')::uuid $$;
 revoke all on function sc_internal.claims(), sc_internal.caller_id() from public, anon, authenticated;
 grant execute on function sc_internal.claims(), sc_internal.caller_id() to slotcycle_identity;
 
