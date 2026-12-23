@@ -1,10 +1,12 @@
 # SlotCycle
 
-A movie-ticket matching project for Hyderabad. **Phase 3B** adds opt-in local guest and Google identity to the read-only fictional catalog. No real ticket inventory, payments, reservations or hosted connections. The matching and handoff design lives in docs.
+SlotCycle is a Hyderabad movie-ticket matching simulator. Explore a fictional catalog offline or start a private demo to switch between a ticket seeker and a holder. The current build covers discovery and identity. No real tickets, payments or transfers are involved.
+
+[Product and UX](docs/SlotCycle_Phase_1_PRD_UX.md) · [Architecture](docs/SlotCycle_Phase_2_Architecture.md) · [Web checks](https://github.com/likith4sai/slotcycle/actions/workflows/checks.yml) · [Supabase checks](https://github.com/likith4sai/slotcycle/actions/workflows/local-database.yml)
 
 ## Quick start
 
-Use Node 24.16 or a newer Node 24 patch. In the project root:
+Install Node 24.16 or a newer Node 24 patch, then run these commands in the project root.
 
 ```sh
 npm ci --ignore-scripts
@@ -16,6 +18,7 @@ Open the local URL shown by Vite (normally http://127.0.0.1:5173). No credential
 ## Verification
 
 ```sh
+npm audit --audit-level=high
 npm run check
 npx playwright install chromium
 npm run test:e2e
@@ -28,27 +31,39 @@ The check command runs ESLint, Node tests, the Phase 2 lock model, strict TypeSc
 - tests/SlotCycle_Reservation_Model.mjs is the standalone scheduling model. It does not exercise PostgreSQL.
 - tests/e2e/discover.spec.mjs checks browser behaviour at 320, 390 and 1440 pixels.
 - docs contains the original product requirements and architecture baseline. These describe future features as well as current scope.
-- .github/workflows/checks.yml is prepared for push and pull request checks. It has no deployment or secrets.
+- The [web workflow](.github/workflows/checks.yml) checks builds, tests and dependencies on pushes and pull requests. Audit findings rated high or critical fail the job.
 
 ## Phase 3B · local identity checks
 
-Prerequisites: a running Docker Desktop Linux engine, a current official Supabase CLI v2 executable on PATH and a disposable local SlotCycle project. Node 24 runs the integration harness without another database driver. This repository contains a config already. Do not run init or link a remote project.
+Use Docker with Linux containers and a disposable local Supabase project. Install the official Supabase CLI on PATH. CI pins CLI 2.122.1 and PostgreSQL 17. Run the Node and Chromium installation steps above first. The repository already includes the Supabase configuration. No initialization or hosted project link is needed.
 
-From the repository root on a fresh installation:
+For a fresh local stack, run these commands in the repository root.
 
 ```powershell
 docker version
 supabase --version
 supabase start
 npm run db:verify
+node scripts/local-stack.mjs browser
 npm run dev:local
 ```
 
-The first start downloads images and applies migrations on an empty stack. If you already ran Phase 3A locally, stop and restart the local services to load the changed Auth config, inspect migration history and apply pending migrations with `supabase migration up --local` before verification. Do not reset an existing database. To stop the development server press Ctrl+C, then use `supabase stop` when finished.
+The first start downloads images and applies migrations on an empty stack. If you already ran an earlier build locally, stop and restart the local services to load the changed Auth config, inspect migration history and apply pending migrations with `supabase migration up --local` before verification. Do not reset an existing database. To stop the development server press Ctrl+C, then use `supabase stop` when finished.
 
-**What counts as verified:** both database test files must pass (5 baseline + 10 identity assertions), then the two-guest HTTP test must print PASS. This test creates two temporary anonymous identities, checks session reuse and isolation, switches personas, resets one demo, rejects stale requests and signs out both sessions. It does not delete the Auth users. Use a disposable local project. A full browser check should then open the page in two independent browser profiles, switch roles in one and verify that the other is unaffected.
+### How to verify guest isolation
 
-**No secrets in Git.** The helper reads only the publishable key from captured local CLI status for the child process. If key autodetection fails, set VITE_SUPABASE_PUBLISHABLE_KEY in your shell to the local sb_publishable_ value. Do not copy the full status output into an issue or chat. For manual setup, use apps/web/.env.local with the public key and VITE_SUPABASE_URL=http://127.0.0.1:54321, then run npm run test:auth:local or npm run dev. Remove that optional file to return to the offline preview. Only loopback targets on port 54321 are accepted. Keep the app at http://127.0.0.1:5173/ when testing OAuth.
+See the Phase 3B [database and browser test run](https://github.com/likith4sai/slotcycle/actions/runs/51238642870) and the [clean install, audit and build](https://github.com/likith4sai/slotcycle/actions/runs/51238642843) for commit `198c26e`.
+
+| Check | Evidence |
+| --- | --- |
+| `npm run db:verify` | pgTAP runs 5 schema checks and 21 identity checks. It rolls back the test accounts. The HTTP test then runs against local Supabase Auth and PostgREST. |
+| Two anonymous users | Private schemas and anonymous RPC access are denied. One guest cannot switch to another guest's actor or reset the other demo. |
+| Concurrent resets | Two requests target the same demo. Exactly one succeeds. Stale scope and actor IDs fail. Signing out blocks reuse of the old token on the next identity request. |
+| `node scripts/local-stack.mjs browser` | Two independent Chromium contexts at 390 and 1280 pixels verify role switching, reload, reset and sign-out. The other guest keeps the same role throughout. |
+
+The HTTP and Chromium tests each create two anonymous users. Signing out ends their sessions. The Auth user rows remain until the disposable stack is discarded. CI runs these steps against a fresh database and removes its own containers and data after the job.
+
+**No secrets in Git.** The helper captures local CLI status and passes the publishable key and loopback URL to the child process. If key autodetection fails, set VITE_SUPABASE_PUBLISHABLE_KEY in your shell to the local sb_publishable_ value. Do not copy the full status output into an issue or chat. For manual setup, use apps/web/.env.local with the public key and VITE_SUPABASE_URL=http://127.0.0.1:54321, then run npm run test:auth:local or npm run dev. Remove that optional file to return to the offline preview. Only loopback targets on port 54321 are accepted. Keep the app at http://127.0.0.1:5173/ when testing OAuth.
 
 ### Optional Google login
 
@@ -66,20 +81,19 @@ Set VITE_GOOGLE_LOGIN=true for the web app. Restart Supabase and Vite. Use Conti
 
 ### Access boundary
 
-- Anonymous auth and a Google account both use the authenticated database role. Authorize using auth.uid(), the boolean is_anonymous claim, the server-owned provider and scope membership. Ignore user-editable metadata.
-- The exposed api schema provides open_session, switch_demo and reset_demo. A restricted non-login role runs the internal function against forced RLS policies. Clients get no table access. The public catalog remains synthetic and independent of actor state.
+- Guests and members both use the `authenticated` database role. PostgREST verifies the token and supplies transaction-local claims. The restricted identity function checks the subject, session ID and boolean anonymous status against Auth through `private.current_subject`. An expired, suspended, deleted or signed-out identity cannot open a session. Only the signed provider claim can authorize Google membership. User-editable metadata grants no privileges.
+- The exposed `api` schema provides `open_session`, `switch_demo` and `reset_demo`. A restricted non-login role runs the internal function against forced RLS policies. Clients get no table access. The public catalog remains synthetic and independent of actor state.
 - A guest gets exactly two personas inside one private scope. Switching and resetting use the caller's own locked scope. A reset rotates the scope ID and invalidates earlier mutation targets. A repeated reset with the old ID fails closed. Reload after an uncertain response. A Google member gets one actor in the shared sample scope.
 - The demo has a 24-hour idle deadline, extended by successful identity commands. Expired demos reject further use. Sign out and start a fresh demo. Access and refresh tokens live in per-tab sessionStorage, which is readable by same-origin scripts. Refresh happens before a command when necessary. Sign-out clears tab state even on network loss. Failed remote logout does not guarantee server revocation.
 - Commands go directly to local GoTrue and PostgREST over fetch. No SDK or extra production package was installed. The mocked browser suite runs against a second loopback Vite instance on port 4190 with a fixture key. It cannot certify actual OAuth, SQL grants, RLS or HTTP compatibility.
-- Do not expose this development setup publicly. Before enabling hosted use, test with real providers, configure bot protection and rate limits, implement safe cleanup of expired anonymous users and profile deletion, check session revocation and harden browser token handling. Review global default privileges in the baseline migration. The account shell does not implement inventory writes, reservations or real transfers.
+- Keep this setup private. Before hosted use, test Google consent, enable bot protection and rate limits, implement safe cleanup of expired users and account deletion, and review token storage and database default privileges.
 
-The manual Disposable Supabase checks workflow is intended for a fresh GitHub runner, without a hosted project or project secrets. It has not run here. Pin a tested CLI build after the first successful live run.
+The [database workflow](.github/workflows/local-database.yml) runs on relevant pushes to main and on manual dispatch. It uses a disposable Linux runner with read-only repository access and no hosted Supabase credentials. The Google member tests use database fixtures. Live Google OAuth remains disabled until configured.
 
-References: [Supabase configuration](https://supabase.com/docs/guides/local-development/cli/config), [database tests](https://supabase.com/docs/guides/database/testing), [anonymous users](https://supabase.com/docs/guides/auth/auth-anonymous), [Google provider](https://supabase.com/docs/guides/auth/social-login/auth-google), [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow), [PostgreSQL row security](https://www.postgresql.org/docs/17/ddl-rowsecurity.html).
-
+[Supabase configuration](https://supabase.com/docs/guides/local-development/cli/config), [database tests](https://supabase.com/docs/guides/database/testing), [anonymous users](https://supabase.com/docs/guides/auth/auth-anonymous), [Session revocation](https://supabase.com/docs/guides/auth/sessions), [Google provider](https://supabase.com/docs/guides/auth/social-login/auth-google), [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow), [PostgreSQL row security](https://www.postgresql.org/docs/17/ddl-rowsecurity.html).
 
 ## Reproducibility and limits
 
-Dependencies are locked to npm registry URLs. The initial Windows build used locally cached packages with scripts disabled. ESLint 9 is an older unsupported development dependency. Run an online dependency audit and update lint tooling once registry access is available, then repeat all checks. Independent clean Linux installation, hosted CI, Supabase runtime, authentication, real database concurrency and deployment remain unverified. Do not put privileged keys into VITE_ variables.
+CI installs the locked dependencies on Linux with package scripts disabled. If you have an older checkout, refresh the installed dependencies with `npm ci --ignore-scripts`. Keep privileged keys outside Vite. The current concurrency test exercises demo resets. The 182 modeled reservation schedules are a design check. Live booking allocation, swaps and hosted deployment remain future work.
 
 See [Supabase CLI setup](https://supabase.com/docs/guides/local-development/cli/getting-started) and [Vite static deployment](https://vite.dev/guide/static-deploy.html).
