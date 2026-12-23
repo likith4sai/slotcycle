@@ -4,13 +4,20 @@ import { findShows } from './catalog.ts'
 export type Offer = Show & { version:number, status:string }
 export type Booking = Omit<Offer,'id'> & { id:string | null, booking:string, face:number }
 export type Activity = Offer & { listing:string, owner:boolean, reservation:string | null, expires:number | null }
-export type Snapshot = { wallet:Booking[], offers:Offer[], activity:Activity[], serverTime:number }
-export type Intent = { action:string, params:Record<string, string | number> }
+export type Criteria = {
+  movie:string, day:string, count:number, from:string, to:string, max:number | null,
+  cinemas:string[], languages:string[], formats:string[], near:string, prefer:string
+}
+export type Watch = {id:string,version:number,criteria:Criteria,muted:boolean,ends:string,matches:{id:string,version:number}[]}
+export type Notice = {id:string,action:string,read:boolean,at:string,watch:string | null,listing:string,proposal:string | null}
+export type Snapshot = {
+  watches:Watch[], alerts:Notice[], demand:Record<string,number>, wallet:Booking[], offers:Offer[], activity:Activity[], serverTime:number }
+export type Intent = { action:string, params:Record<string, unknown> }
 
 export function snapshot(raw: unknown) {
   const data = raw as Snapshot
   if (!data || !Number.isFinite(data.serverTime) ||
-    ![data.wallet,data.offers,data.activity].every(Array.isArray)) throw Error('Invalid market response.')
+    !data.demand || ![data.wallet,data.offers,data.activity,data.watches,data.alerts].every(Array.isArray)) throw Error('Invalid market response.')
   for (const row of [...data.wallet,...data.offers,...data.activity]) {
     if (!row || typeof row.title !== 'string' || !Number.isSafeInteger(row.startsAt) ||
         !Number.isSafeInteger(row.totalPaise) || !Number.isInteger(row.version) ||
@@ -44,4 +51,13 @@ export function discover<T extends Show>(shows:T[], f:Filters, now:number) {
 export function splitPrice(total: number, count: number) {
   const each = Math.floor(total/count)
   return Array.from({length:count},(_,i) => each + Number(i < total%count))
+}
+
+export const istDay = (ms:number) => new Date(ms+19800000).toISOString().slice(0,10)
+export function watchExpiry(day:string,to:string) {
+  return Date.parse(day + 'T' + (to || '23:59') + ':00+05:30')-900000
+}
+export function currentMatch(data:Snapshot,watch:Watch,id:string) {
+  const ref = watch.matches.find(m=>m.id === id)
+  return data.offers.find(o=>o.id === id && o.version === ref?.version)
 }

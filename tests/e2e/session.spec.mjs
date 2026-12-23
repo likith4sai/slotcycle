@@ -16,7 +16,7 @@ test('local session controls with a simulated Supabase endpoint', async ({ page 
     expect(req.headers().authorization).toBe('Bearer example')
     expect(req.headers()['content-profile']).toBe('api')
     if (path.endsWith('/marketplace')) return route.fulfill({headers,json:{
-      wallet:[],offers:[],activity:[],serverTime:Date.now(),
+      wallet:[],offers:[],activity:[],watches:[],alerts:[],demand:{},serverTime:Date.now(),
     }})
     if (path.endsWith('/switch_demo')) {
       expect(req.postDataJSON()).toEqual({ expected_scope:scope,target_actor:actors.holder })

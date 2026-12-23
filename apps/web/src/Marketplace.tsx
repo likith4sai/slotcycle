@@ -1,12 +1,16 @@
+import { Alerts, Watches, WatchEditor } from './Watches.tsx'
+import type { Draft } from './Watches.tsx'
+import type { Watch, Notice } from './market.ts'
+import { currentMatch } from './market.ts'
 import { useEffect, useRef, useState } from 'react'
-import { Compass, Wallet, Inbox, RefreshCw } from 'lucide-react'
+import { Compass, Wallet, Inbox, Bookmark, Bell, RefreshCw } from 'lucide-react'
 import { Discovery, Modal, Poster, Summary } from './Discovery.tsx'
 import { price, showDay, showTime, cutoff } from './catalog.ts'
 import { paise, snapshot } from './market.ts'
 import type { Activity, Booking, Intent, Offer, Snapshot } from './market.ts'
 import type { Identity, SessionClient } from './session.ts'
 
-type Selection = { kind:'edit' | 'withdraw', row:Booking } | { kind:'request', row:Offer }
+type Selection = { kind:'edit' | 'withdraw', row:Booking } | { kind:'request', row:Offer, watch?:Watch }
   | { kind:'approve' | 'confirm' | 'cancel', row:Activity }
 type Submit = (action:string, params:Intent['params'])=>void
 
@@ -59,6 +63,9 @@ function Decision({ selected,submit,requested }: {selected:Selection,submit:Subm
   function act() {
     const expected_version = row.version
     if (kind === 'withdraw') submit('withdraw_listing',{booking_id:(row as Booking).booking,expected_version})
+    else if (selected.kind === 'request' && selected.watch) submit('watch_command',{
+      operation:'request',args:{id:selected.watch.id,version:selected.watch.version,listing:row.id,listingVersion:expected_version},
+    })
     else if (kind === 'request') submit('request_offer',{listing_id:row.id!,expected_version})
     else if (kind === 'approve') submit('approve_proposal',{proposal_id:row.id!,expected_version})
     else submit(kind+'_reservation',{reservation_id:(row as Activity).reservation!,expected_version})
@@ -79,7 +86,7 @@ const statusLabels:Record<string,string> = {
   expired:'Expired', cancelled:'Cancelled',
 }
 
-function TicketRow({row,now,choose}: {row:Booking | Activity, now:number, choose:(selection:Selection)=>void}) {
+function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activity, now:number, choose:(selection:Selection)=>void}) {
   const wallet = 'booking' in row
   const seconds = !wallet && row.expires ? Math.max(0,Math.ceil((row.expires-now)/1000)) : null
   const expired = (row.status === 'held' && seconds === 0) ||
@@ -95,6 +102,7 @@ function TicketRow({row,now,choose}: {row:Booking | Activity, now:number, choose
       <strong>{showDay(row.startsAt)} · {showTime(row.startsAt)} IST</strong>
       <p className="meta">Seats {row.seats.join(', ')}</p>
       {wallet && <p className="meta">Face value {price(row.face)}</p>}
+      {wallet && state==='active' && <p className="meta">{demand || 0} interested {demand===1?'person':'people'}</p>}
       {state !== 'available' && <p className="total">{price(row.totalPaise)} total</p>}
       {state === 'held' && seconds !== null && <p className="countdown">Time left {Math.floor(seconds/60)}m {seconds%60}s</p>}
       <div className="actions">
@@ -115,11 +123,13 @@ function TicketRow({row,now,choose}: {row:Booking | Activity, now:number, choose
 }
 
 const success:Record<string,string> = {
+  watch_command:'Watch saved.',
   publish_listing:'Offer published.', revise_listing:'Price updated.', withdraw_listing:'Offer withdrawn.',
   request_offer:'Request sent.', approve_proposal:'Hold started.', cancel_reservation:'Hold cancelled.',
   confirm_reservation:'Sample handoff completed.',
 }
 const errors:Record<string,string> = {
+  DUPLICATE_WATCH:'You already have this watch.',INVALID_WATCH:'Check the watch date, time and filters.',
   STALE_VERSION:'This booking changed. Review the latest details.',
   HOLD_EXPIRED:'Time ran out. The hold has ended.',
   NO_LONGER_AVAILABLE:'That action is no longer available. Check the current status.',
@@ -135,7 +145,7 @@ function recover(key:string): Intent | null {
   return null
 }
 
-const tabs = ['Discover','Wallet','Activity'] as const
+const tabs = ['Discover','Wallet','Watches','Activity','Alerts'] as const
 type Tab = typeof tabs[number]
 
 export function Marketplace({client,identity}: {client:SessionClient,identity:Identity}) {
@@ -146,6 +156,8 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
   const [tab,go] = useState<Tab>(identity.active === 'holder' ? 'Wallet' : 'Discover')
   const [data,setData] = useState<Snapshot | null>(null)
   const [selected,choose] = useState<Selection | null>(null)
+  const [draft,edit] = useState<Draft | null>(null)
+  const [focusId,focus] = useState('')
   const [now,tick] = useState(0)
   const [notice,notify] = useState('')
   const [failed,fail] = useState(false)
@@ -197,17 +209,28 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     if (writing.current) return
     writing.current = true
     generation.current++
+    if (intent.params.operation!=='read') focus('')
     save(true)
     notify('')
     choose(null)
+    edit(null)
     try {
       sessionStorage.setItem(key,JSON.stringify(intent))
       const result = await client.rpc(intent.action,{...intent.params,...context}) as {ok:boolean,code:string}
       if (typeof result?.ok !== 'boolean') throw Error('Unconfirmed')
       sessionStorage.removeItem(key)
       remember(null)
-      notify(result.ok ? success[intent.action]! : errors[result.code] || 'Action unavailable.')
-      if (result.ok) go(intent.action.endsWith('_listing') ? 'Wallet' : 'Activity')
+      const op = intent.params.operation
+      if (result.ok && op) {
+        if (op==='request') {
+          notify('Request sent.')
+          go('Activity')
+        } else if (op!=='read') {
+          notify(op==='close'?'Watch removed.':'Watch saved.')
+          go('Watches')
+        }
+      } else notify(result.ok ? success[intent.action]! : errors[result.code] || 'Action unavailable.')
+      if (result.ok && !op) go(intent.action.endsWith('_listing') ? 'Wallet' : 'Activity')
     } catch {
       remember(intent)
     } finally {
@@ -220,14 +243,32 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     void send({action,params:{...params,command_key:crypto.randomUUID()}})
   }
 
+  function act(operation:string,args:Record<string,unknown>) {
+    submit('watch_command',{operation,args})
+  }
+  function visit(n:Notice) {
+    if (!data || writing.current) return
+    if (!n.read) act('read',{id:n.id})
+    if (n.proposal) {
+      focus(n.proposal)
+      go('Activity')
+    } else {
+      const watch=data.watches.find(w=>w.id===n.watch)
+      const row=watch && currentMatch(data,watch,n.listing)
+      go('Watches')
+      if (watch && row && row.startsAt-cutoff>now) choose({kind:'request',row,watch})
+    }
+  }
+  const unread = data?.alerts.filter(n=>!n.read).length || 0
   const requests = data?.activity.filter(p=>p.status === 'pending' || p.status === 'held') || []
   return <>
     <nav className="market-nav" aria-label="Marketplace">
       {tabs.map((label,i)=>{
-        const Icon = [Compass,Wallet,Inbox][i]!
+        const Icon = [Compass,Wallet,Bookmark,Inbox,Bell][i]!
         return <button key={label} aria-current={tab === label ? 'page' : undefined}
-          onClick={()=>{go(label); notify('')}}>
+          onClick={()=>{go(label); focus(''); notify(''); void refresh()}}>
           <Icon size={17} />{label}
+          {label === 'Alerts' && unread>0 && <b aria-hidden="true">{unread}</b>}
           {label === 'Activity' && requests.length>0 && <b aria-hidden="true">{requests.length}</b>}
         </button>
       })}
@@ -242,8 +283,11 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     {failed && <p role="alert">Could not load your bookings. <button className="link" onClick={()=>void refresh()}>Try again</button></p>}
     {!data && !failed && <p role="status">Loading your sample bookings…</p>}
     {data && <div inert={saving || Boolean(retry)}>
-      {tab === 'Discover' ?
-        <Discovery shows={data.offers} now={now} live list={()=>go('Wallet')} choose={row=>choose({kind:'request',row})} /> :
+      {tab === 'Watches' ? <Watches data={data} now={now} act={act} edit={edit}
+        open={(row,watch)=>choose({kind:'request',row,watch})} /> :
+        tab === 'Alerts' ? <Alerts data={data} now={now} visit={visit} /> :
+        tab === 'Discover' ?
+        <Discovery shows={data.offers} now={now} live watch={filters=>edit({filters})} list={()=>go('Wallet')} choose={row=>choose({kind:'request',row})} /> :
         <>
           <p className="eyebrow">Simulation only · No payments</p>
           <h1>{tab === 'Wallet' ? 'My wallet' : 'Activity'}<span>.</span></h1>
@@ -251,15 +295,17 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
             'Offer a whole booking at or below its face value. Listings close 15 minutes before showtime.' :
             'Requests do not reserve seats. A hold starts when the holder approves.'}
             {identity.kind === 'demo' && ' Switch roles above to see the other side.'}</p>
+          {tab==='Activity' && focusId && <button className="link" onClick={()=>focus('')}>Show all activity</button>}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {tab === 'Wallet' ? data.wallet.map(row=>
-              <TicketRow key={row.booking} row={row} now={now} choose={choose}/>) :
-              data.activity.map(row=><TicketRow key={row.id} row={row} now={now} choose={choose}/>)}
+              <TicketRow key={row.booking} demand={row.id ? data.demand[row.id] : 0} row={row} now={now} choose={choose}/>) :
+              data.activity.filter(row=>!focusId || row.id===focusId).map(row=><TicketRow key={row.id} row={row} now={now} choose={choose}/>)}
           </div>
           {tab === 'Activity' && !data.activity.length && <p className="empty">Your requests and holds will appear here.</p>}
         </>}
     </div>}
-    {selected && <Modal close={()=>choose(null)}>
+    {draft && <Modal close={()=>edit(null)}><WatchEditor draft={draft} now={now} act={act}/></Modal>}
+    {selected && !saving && !retry && <Modal close={()=>choose(null)}>
       <Decision selected={selected} submit={submit}
         requested={selected.kind === 'request' && requests.some(r=>r.listing === selected.row.id)} />
     </Modal>}

@@ -60,8 +60,8 @@ function savedFilters() {
   return blank
 }
 
-export function Discovery<T extends Show>({ shows, now, choose, live=false, list }: {
-  shows:T[], now:number, choose:(show:T)=>void, live?:boolean, list?:()=>void
+export function Discovery<T extends Show>({ shows, now, choose, live=false, list, watch }: {
+  shows:T[], now:number, choose:(show:T)=>void, live?:boolean, list?:()=>void, watch?:(filters:Filters)=>void
 }) {
   const [filters,set] = useState<Filters>(savedFilters)
   const { query,date,count,language,format,theatre,max,from,to } = filters
@@ -103,6 +103,7 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
     <div className="filter-tools">
       <button aria-expanded={expanded} onClick={()=>expand(!expanded)}><SlidersHorizontal size={16} />
         More filters{more ? ' (' + more + ')' : ''}</button>
+      {watch && <button className="save-search" onClick={()=>watch(filters)}>Save watch</button>}
       {Object.values(filters).some(Boolean) && <button onClick={()=>change(blank)}>Clear filters</button>}
     </div>
     {expanded && <div className="extras">
@@ -137,6 +138,6 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
           </span>
         </button>)}
       </div>
-      {!results.length && <p className="empty">No shows match these filters. Try a different date or seat count.</p>}
+      {!results.length && <p className="empty">No shows match these filters. {watch ? 'Save a watch to hear when one appears.' : 'Try a different date or seat count.'}</p>}
   </>
 }
