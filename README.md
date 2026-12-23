@@ -50,6 +50,19 @@ npm run dev:local
 
 The first start downloads images and applies migrations on an empty stack. If you already ran an earlier build locally, stop and restart the local services to load the changed Auth config, inspect migration history and apply pending migrations with `supabase migration up --local` before verification. Do not reset an existing database. To stop the development server press Ctrl+C, then use `supabase stop` when finished.
 
+## Phase 4C · watches, matching and alerts
+
+A watch saves a film, an IST day and an exact seat count. Use **Save watch** in Discover, even after an empty search. Check the prefilled fields, choose the latest acceptable start and set an optional total budget. Leave a selection group empty to allow all options. Select cinemas in preference order. Only selected cinemas qualify when the list is nonempty.
+
+To try a zero-result search in a fresh private demo, switch to the holder. Save a watch for River Lights two days from today, one seat, 5–6 PM IST, with a ₹270 cap. Switch to the seeker and publish the one-seat River Lights booking. Switch back to the holder and open **Alerts**. A matching offer can be reviewed without requesting it. Request it explicitly, approve as the seeker, then confirm as the holder. Completing the handoff closes the linked watch only if its search criteria have not changed.
+
+- PostgreSQL filters whole, contiguous sample bundles by movie, local day, time, cinema, language, format, budget and availability. Both time endpoints and the maximum total are inclusive. Ranking uses cinema order, preferred format, distance from preferred time, total, publication time and listing ID.
+- **Watches** shows eligible matches. **Wallet** reports the distinct interested actor count per live offer. No search criteria or seeker names appear in that count.
+- **Alerts** combines match suggestions with participant updates. Opening an alert marks it read. Muting a watch hides suggestions for that watch while booking updates stay active. A listing withdrawal, expired watch or incompatible edit removes the suggestion. The server rechecks eligibility before accepting a request.
+- A unique watch-version and listing-version pair prevents duplicate suggestions. Writes create alerts and marketplace refreshes reconcile simultaneous changes or expired holds. The refresh runs on navigation, focus and visible 30-second polling. No background worker, email, push or SMS is required.
+
+This iteration targets the small fictional catalog. Seat adjacency comes from the contiguous fixture generator. There is no imported seat map or real ticket verification.
+
 ## Phase 4B · wallet and discovery
 
 Start the local stack and web app as above, then choose **Try demo**. Each guest gets an isolated six-booking scenario. Both personas can offer tickets and request someone else's booking.
@@ -111,7 +124,7 @@ The [database workflow](.github/workflows/local-database.yml) runs on relevant p
 
 ## Phase 4A · single-booking reservations
 
-The guest HTTP test runs the full handoff against Supabase. The website now supports single-offer reservations. Linked watches and two-booking swaps remain future work.
+The guest HTTP test runs the full handoff against Supabase. The website now supports single-offer reservations. The watch-to-offer flow is connected. Two-booking swaps remain future work.
 
 ### Offer commands
 

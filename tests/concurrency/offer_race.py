@@ -210,6 +210,71 @@ def late_confirm(db, scope, owner, buyer):
     print("PASS A11: confirmation queued before cutoff expired under lock, allocation released without Cron")
 
 
+def watch_race(db, scope, owners, buyer):
+    """Commit overlapping writes that cannot see each other. The next refresh must reconcile them."""
+    day = one(db, "select (now() at time zone 'Asia/Kolkata')::date + 2")
+    options = dict(movie="Last Mile", day=str(day), count=2, languages=["Telugu"], formats=["2D"],
+                   cinemas=[], near="20:45", prefer="2D", max=70000, **{"from": "18:00", "to": "21:00"})
+
+    def save(conn):
+        return one(conn, "select api.watch_command(%s,%s,'save',%s::jsonb,%s)",
+                   (scope, buyer[0], json.dumps({"criteria": options}), uuid4()))
+
+    def publish(conn, owner, bid, total):
+        return one(conn, "select api.publish_listing(%s,%s,%s,0,%s::int,%s)",
+                   (scope, owner[0], bid, total, uuid4()))["listing_id"]
+
+    def refresh():
+        with db.transaction():
+            authorize(db, buyer)
+            return one(db, "select api.marketplace(%s,%s)", (scope, buyer[0]))
+
+    # Two inclusive endpoints, then one minute late, one paise high and a larger bundle.
+    cases = [("21:00", 70000, 2), ("18:00", 65000, 2), ("21:01", 60000, 2),
+             ("19:00", 70001, 2), ("20:00", 50000, 3)]
+    ids = []
+    for i, (clock, total, qty) in enumerate(cases):
+        bid = one(db, """insert into private.bookings
+                  (scope_id,owner_id,starts_at,seat_count,face_value_paise,sample_slot,sample_block)
+                  values (%s,%s,(%s::date+%s::time) at time zone 'Asia/Kolkata',%s,80000,4,%s)
+                  returning id""", (scope, owners[i][0], day, clock, qty, i+100))
+        if i == 0:
+            with connect() as other, db.transaction(), other.transaction():
+                authorize(db, buyer)
+                authorize(other, owners[i])
+                assert save(db)["ok"]
+                ids.append(publish(other, owners[i], bid, total))
+            assert one(db, "select count(*) from private.match_alerts where recipient_id=%s", (buyer[0],)) == 0
+            assert len(refresh()["alerts"]) == 1
+        else:
+            with db.transaction():
+                authorize(db, owners[i])
+                ids.append(publish(db, owners[i], bid, total))
+
+    result = refresh()
+    watch, = result["watches"]
+    assert [m["id"] for m in watch["matches"]] == ids[:2]
+    assert len(refresh()["alerts"]) == 2
+    with db.transaction():
+        assert one(db, "select count(*) from private.proposals where target_id=any(%s)",
+                   ([UUID(i) for i in ids],)) == 0
+    # A newer watch revision must survive a handoff requested from an earlier revision.
+    ref = {"id": watch["id"], "version": watch["version"]}
+    with db.transaction():
+        authorize(db, buyer)
+        req = one(db, "select api.watch_command(%s,%s,'request',%s::jsonb,%s)",
+                  (scope, buyer[0], json.dumps(dict(ref, listing=ids[0], listingVersion=1)), uuid4()))
+        updated = one(db, "select api.watch_command(%s,%s,'save',%s::jsonb,%s)",
+                      (scope, buyer[0], json.dumps(dict(ref, criteria=dict(options, max=65000))), uuid4()))
+        assert updated["version"] == 2
+    hold = command(db, scope, owners[0], "approve", UUID(req["proposal_id"]))
+    done = command(db, scope, buyer, "confirm", UUID(hold["reservation_id"]))
+    assert done["status"] == "completed"
+    remaining, = refresh()["watches"]
+    assert remaining["version"] == 2 and [m["id"] for m in remaining["matches"]] == [ids[1]]
+    print("PASS: watch overlap, inclusive IST and price, ranking, exact seats, edited watch survives handoff")
+
+
 def main():
     if sys.argv[1:] != ["--disposable"] or not __debug__:
         sys.exit("Use an isolated fresh stack with --disposable and Python assertions enabled.")
@@ -224,6 +289,7 @@ def main():
         approval_race(db, scope, owner, buyers)
         replay_race(db, scope, owner, buyers[0])
         late_confirm(db, scope, owner, buyers[0])
+        watch_race(db, scope, buyers[:5], buyers[5])
 
 
 if __name__ == "__main__":
