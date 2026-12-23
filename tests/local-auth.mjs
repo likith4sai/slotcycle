@@ -17,8 +17,7 @@ async function denied(action) {
   await assert.rejects(action, /Session unavailable/)
 }
 try {
-  const first = await a.guest()
-  const second = await b.guest()
+  const [first, second] = await Promise.all([a.guest(), b.guest()])
   assert.equal(first.kind,'demo')
   assert.equal(second.kind,'demo')
   assert.notEqual(first.scope,second.scope)
@@ -28,13 +27,35 @@ try {
   await denied(b.command('reset_demo',{expected_scope:first.scope}))
   const switched = await a.command('switch_demo',{expected_scope:first.scope,target_actor:first.actors.holder})
   assert.equal(switched.active,'holder')
-  const next = await a.command('reset_demo',{expected_scope:first.scope})
+  // Two windows reset the same generation. Exactly one transition can win.
+  const attempts = await Promise.allSettled([
+    a.command('reset_demo',{expected_scope:first.scope}),
+    a.command('reset_demo',{expected_scope:first.scope}),
+  ])
+  const winners = attempts.filter(outcome => outcome.status === 'fulfilled')
+  assert.equal(winners.length, 1)
+  assert.match(attempts.find(outcome => outcome.status === 'rejected').reason.message, /Session unavailable/)
+  const next = winners[0].value
+  assert.equal((await a.command('open_session')).scope, next.scope)
+  await denied(a.command('switch_demo',{expected_scope:next.scope,target_actor:first.actors.holder}))
   assert.notEqual(next.scope,first.scope)
   assert.equal(next.active,'seeker')
   await denied(a.command('reset_demo',{expected_scope:first.scope}))
+  assert.deepEqual((await b.command('open_session')).actors,second.actors)
+  // A client previously signed into this disposable test account still has
+  // the old access token. The server must reject it immediately after logout.
+  const oldToken = a.saved.access
+  await a.signOut()
+  assert.equal(a.saved,null)
+  const res = await fetch(config.origin + '/rest/v1/rpc/open_session', {
+    method:'POST', headers:{apikey:config.key,Authorization:'Bearer '+oldToken,
+      'Content-Profile':'api','Content-Type':'application/json'},
+    body:'{}', redirect:'error', signal:AbortSignal.timeout(10000),
+  })
+  assert.ok([401,403].includes(res.status), 'Server must reject the signed-out guest')
   assert.deepEqual((await b.command('open_session')).actors,second.actors)
 } finally {
   const outcomes = await Promise.allSettled([a.signOut(),b.signOut()])
   assert.ok(outcomes.every(o=>o.status === 'fulfilled'),'Could not confirm local logout')
 }
-console.log('PASS: real local GoTrue / PostgREST guest isolation, switch, reset, stale scope and logout')
+console.log('PASS: real local GoTrue / PostgREST guest isolation, switch, concurrent reset, stale scope and server-side logout')

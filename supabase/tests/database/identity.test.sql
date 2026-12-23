@@ -1,5 +1,5 @@
 begin;
-select plan(10);
+select plan(14);
 select ok(not has_function_privilege('anon','api.open_session()','execute'), 'Unauthenticated RPC denied');
 select ok(not has_table_privilege('authenticated','private.actors','SELECT'), 'No client table reads');
 select ok(not has_table_privilege('authenticated','private.scopes','UPDATE'), 'No client scope updates');
@@ -13,6 +13,10 @@ insert into auth.users(id,is_anonymous) values
  ('00000000-0000-4000-8000-000000000001',true),
  ('00000000-0000-4000-8000-000000000002',true),
  ('00000000-0000-4000-8000-000000000003',false);
+insert into auth.sessions(id,user_id,created_at,updated_at) values
+ ('10000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001',now(),now()),
+ ('10000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000002',now(),now()),
+ ('10000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000003',now(),now());
 set local role authenticated;
 do $test$
 declare
@@ -20,13 +24,13 @@ declare
   b jsonb;
   fresh jsonb;
   first_uid text := '00000000-0000-4000-8000-000000000001';
-  claim jsonb := jsonb_build_object('role','authenticated','is_anonymous',true,'sub',first_uid);
+  claim jsonb := jsonb_build_object('role','authenticated','is_anonymous',true,'sub',first_uid,'session_id','10000000-0000-4000-8000-000000000001');
 begin
   perform set_config('request.jwt.claims',claim::text,true);
   a := api.open_session();
   if a->>'active' is distinct from 'seeker' or a->'actors' is distinct from api.open_session()->'actors'
     then raise exception 'unstable bootstrap'; end if;
-  perform set_config('request.jwt.claims',(claim || '{"sub":"00000000-0000-4000-8000-000000000002"}')::text,true);
+  perform set_config('request.jwt.claims',(claim || '{"session_id":"10000000-0000-4000-8000-000000000002","sub":"00000000-0000-4000-8000-000000000002"}')::text,true);
   b := api.open_session();
   if b->>'scope' is not distinct from a->>'scope' then raise exception 'shared guest scope'; end if;
   begin
@@ -47,7 +51,7 @@ begin
     perform api.reset_demo((a->>'scope')::uuid);
     raise exception 'stale generation accepted';
   exception when insufficient_privilege then null; end;
-  perform set_config('request.jwt.claims',(claim || '{"sub":"00000000-0000-4000-8000-000000000002"}')::text,true);
+  perform set_config('request.jwt.claims',(claim || '{"session_id":"10000000-0000-4000-8000-000000000002","sub":"00000000-0000-4000-8000-000000000002"}')::text,true);
   if api.open_session()->'actors' is distinct from b->'actors' then raise exception 'unrelated scope changed'; end if;
 end
 $test$;
@@ -58,7 +62,7 @@ set local role authenticated;
 do $test$
 declare
   member jsonb;
-  claim jsonb := '{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000003","is_anonymous":false,"app_metadata":{"provider":"google"}}';
+  claim jsonb := '{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000003","session_id":"10000000-0000-4000-8000-000000000003","is_anonymous":false,"app_metadata":{"provider":"google"}}';
 begin
   perform set_config('request.jwt.claims',claim::text,true);
   member := api.open_session();
@@ -92,7 +96,7 @@ select pass('Google membership, member restrictions and fail-closed claims');
 set local role slotcycle_identity;
 do $test$
 begin
-  perform set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000001","is_anonymous":true}',true);
+  perform set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000001","session_id":"10000000-0000-4000-8000-000000000001","is_anonymous":true}',true);
   if (select count(*) from private.scopes) <> 1 or (select count(*) from private.actors) <> 2
     then raise exception 'unexpected RLS visibility'; end if;
   update private.scopes set idle_until = clock_timestamp() - interval '1 minute';
@@ -115,5 +119,31 @@ $test$;
 reset role;
 select pass('Expired guest rejected');
 select ok(not has_schema_privilege('authenticated','sc_internal','create'), 'No creation in implementation schema');
+select ok(not has_table_privilege('authenticated','private.current_subject','SELECT'), 'Client cannot read session gate');
+select ok(not has_function_privilege('authenticated','sc_internal.caller_id()','EXECUTE'), 'No helper access');
+select ok(not has_function_privilege('anon','api.reset_demo(uuid)','EXECUTE')
+  and not has_function_privilege('anon','api.switch_demo(uuid,uuid)','EXECUTE'), 'No anonymous mutations');
+
+set local role authenticated;
+do $test$
+declare
+  base jsonb := '{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","is_anonymous":true}';
+  variant jsonb;
+begin
+  foreach variant in array array[
+    base,
+    base || '{"session_id":"10000000-0000-4000-8000-000000000003"}'::jsonb,
+    base || '{"session_id":"10000000-0000-4000-8000-000000000002","is_anonymous":false,"app_metadata":{"provider":"google"}}'::jsonb
+  ] loop
+    perform set_config('request.jwt.claims',variant::text,true);
+    begin
+      perform api.open_session();
+      raise exception 'invalid session binding accepted';
+    exception when insufficient_privilege then null; end;
+  end loop;
+end
+$test$;
+reset role;
+select pass('Missing, foreign and wrong-account-type session claims rejected');
 select * from finish();
 rollback;

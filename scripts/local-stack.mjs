@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { configuration } from '../apps/web/src/session.ts'
 
 const mode = process.argv[2]
-if (!['check', 'dev'].includes(mode)) throw Error('Choose check or dev.')
+if (!['check', 'dev', 'browser'].includes(mode)) throw Error('Choose check, browser or dev.')
 
 function invoke(program, args, capture = false, env = process.env) {
   const result = spawnSync(program, args, {
@@ -30,4 +30,5 @@ if (!key) {
 configuration(origin,key)
 const env = { ...process.env, VITE_SUPABASE_URL:origin, VITE_SUPABASE_PUBLISHABLE_KEY:key }
 if (mode === 'check') invoke(process.execPath, ['tests/local-auth.mjs'], false, env)
+else if (mode === 'browser') invoke(process.execPath, ['tests/browser-local.mjs'], false, env)
 else invoke(process.execPath, ['node_modules/vite/bin/vite.js','apps/web','--host','127.0.0.1','--port','5173','--strictPort'], false, env)

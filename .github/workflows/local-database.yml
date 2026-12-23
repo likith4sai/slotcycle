@@ -6,6 +6,8 @@ on:
     paths:
       - 'supabase/**'
       - 'tests/local-auth.mjs'
+      - 'tests/browser-local.mjs'
+      - 'apps/web/src/Account.tsx'
       - 'scripts/local-stack.mjs'
       - 'apps/web/src/session.ts'
       - '.github/workflows/local-database.yml'
@@ -29,5 +31,11 @@ jobs:
       - name: Start disposable local database and Auth
         run: supabase start -x studio,imgproxy,mailpit,storage-api,realtime,edge-runtime,logflare,vector,supavisor > /dev/null
       - run: npm run db:verify
+      - name: Install locked browser dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install chromium --only-shell
+      - name: Check two real browser contexts against the disposable stack
+        run: node scripts/local-stack.mjs browser
       - if: always()
         run: supabase stop --no-backup
