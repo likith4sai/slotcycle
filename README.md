@@ -166,3 +166,37 @@ Swap eligibility requires the same film, IST date, language, format, exact conti
 Match alerts are deduplicated by both listing versions and reconciled on the existing bounded in-app refresh. There is no global assignment, payment, real admission, new service or subscription.
 
 Validation: `supabase/tests/database/swap.test.sql` exercises matching, sale isolation, rollback, two-leg integrity, release, completion and replay. `tests/concurrency/swap_race.py --disposable` exercises actual overlapping proposals in two transactions, and the local browser harness covers the demo journey. These tests require the disposable Supabase stack; do not treat code checks or the abstract scheduler as SQL execution evidence.
+
+## Phase 5A · Trust and safety
+
+Open another person's offer, swap match or active request and choose **Report listing**. Select a reason and submit. One unresolved report per person and listing is allowed. Reports in a private demo stay there and disappear on reset or cleanup. Shared reports go to **Activity** for review, with the reported details and current state. The queue hides identity fields and excludes the moderator's own listings and reports. A report alone never takes down a listing.
+
+A moderator chooses a reason to dismiss a report or confirm a removal. A newer version requires a fresh review. A removal closes pending proposals, cancels the hold and releases both sides of a swap together. Eligible counterpart listings reopen. Completed transactions stay final. Participants receive a neutral alert.
+
+### Operator setup before public access
+
+Use a dedicated SlotCycle Supabase project. Apply pending migrations locally with `supabase migration up --local`. Run the following operations only as the database operator. Assign a verified member by Auth UUID, and revoke access by deleting the same row. Never expose a privileged key in the web build.
+
+```sql
+-- Replace the placeholder with the verified member UUID.
+insert into private.moderators(uid)
+select id from auth.users where id = '<member-uuid>'::uuid and is_anonymous is false
+on conflict do nothing;
+-- To revoke, run separately
+-- delete from private.moderators where uid = '<member-uuid>'::uuid;
+```
+
+**Delete account** requires confirmation. It closes open transactions and blocks application access immediately. The operator must run maintenance to remove the Auth user, sessions, watches, alert inbox, personal preferences and identity links. Anonymous booking history remains for counterparties. Expired demo scenarios are deleted together with their still-anonymous Auth users. Upgraded accounts survive.
+
+Enable Supabase Cron on the dedicated project and schedule the following once as `postgres` before enabling sign-in. On a disposable local database use `select sc_internal.run_maintenance();` to run one batch. The migration does not enable a scheduler.
+
+```sql
+select cron.schedule('slotcycle-maintenance', '*/10 * * * *',
+  $$select sc_internal.run_maintenance()$$);
+```
+
+Check job failures and the age of the oldest row in `private.deletion_requests`. A batch handles up to 25 expired scenarios and one queued member. It also prunes resolved reports after 30 days, shared command receipts after seven days and expired rate counters after a day. A receipt replay is guaranteed only within the retention period while the account is active.
+
+Default limits per Auth user per minute are 5 reports, 6 demo creations/resets, 15 listing or watch saves, 20 requests or proposals and 180 other recorded actions. Replaying the same command key does not consume another slot. A throttled command rolls back and the UI shows a retry delay.
+
+Before public use, configure and test bot protection on anonymous sign-in, Auth and gateway rate limits, approved OAuth redirects and hosted origin restrictions. Per-user write limits alone cannot prevent mass anonymous sign-ups. The client still targets loopback. Verify the moderator role, cleanup schedule and two-member flow in staging before enabling hosted access.

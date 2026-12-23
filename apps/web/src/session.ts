@@ -1,3 +1,10 @@
+export class RateLimitError extends Error {
+  constructor(seconds:number) {
+    super('Too many attempts. Try again in ' + seconds + ' seconds.')
+    this.name='RateLimitError'
+  }
+}
+
 export type Config = { origin: string, key: string, google: boolean }
 export type Identity = {
   scope: string
@@ -69,7 +76,11 @@ export class SessionClient {
       redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
     })
     if (!response.ok) {
-      if (response.status === 429) throw Error('Too many attempts. Please try again later.')
+      if (response.status === 429) {
+        const info=await response.json().catch(()=>null)
+        const retry=Number(response.headers.get('Retry-After') || info?.details)
+        throw new RateLimitError(Number.isSafeInteger(retry) && retry>0 ? retry : 60)
+      }
       if (response.status === 401 || response.status === 403) throw Error('Session unavailable. Sign out and try again.')
       throw Error('Sign-in service unavailable. Please retry.')
     }
@@ -132,10 +143,26 @@ export class SessionClient {
     return this.post('/rest/v1/rpc/' + action, params, session.access)
   }
 
-  async signOut() {
-    const session = this.saved
+  clearSession() {
+    this.storage.removeItem('discovery')
+    for (let i=this.storage.length-1;i>=0;i--) {
+      const key=this.storage.key(i)
+      if (key?.startsWith('offer:')) this.storage.removeItem(key)
+    }
     this.storage.removeItem(this.prefix)
     this.storage.removeItem(this.prefix + ':pkce')
+  }
+
+  async deleteAccount(identity:Identity) {
+    if (identity.kind!=='shared' || !('member' in identity.actors)) throw Error(invalid)
+    const result=await this.rpc('request_account_deletion',{expected_scope:identity.scope,expected_actor:identity.actors.member}) as {ok?:boolean,status?:string}
+    if (!result?.ok || result.status!=='queued') throw Error(invalid)
+    this.clearSession()
+  }
+
+  async signOut() {
+    const session = this.saved
+    this.clearSession()
     if (session) await this.post('/auth/v1/logout?scope=local', {}, session.access)
   }
 }

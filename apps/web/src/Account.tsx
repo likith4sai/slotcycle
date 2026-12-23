@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { configuration, SessionClient } from './session.ts'
+import { configuration, RateLimitError, SessionClient } from './session.ts'
 import type { ReactNode } from 'react'
 import type { Identity } from './session.ts'
 
@@ -26,6 +26,8 @@ export function Account({ preview,children }: Props) {
   const [identity, setIdentity] = useState<Identity | null>(null)
   const [busy, setBusy] = useState(Boolean(client && (returning || client.saved)))
   const [error, setError] = useState('')
+  const [deleting,setDeleting]=useState(false)
+  const [message,setMessage]=useState('')
   const [confirm, setConfirm] = useState(false)
 
   useEffect(() => {
@@ -45,6 +47,8 @@ export function Account({ preview,children }: Props) {
     setBusy(true)
     setError('')
     setConfirm(false)
+    setDeleting(false)
+    setMessage('')
     if (logout) setIdentity(null)
     try {
       const nextIdentity = await action()
@@ -52,9 +56,9 @@ export function Account({ preview,children }: Props) {
         for (const id of Object.values(identity.actors)) sessionStorage.removeItem('offer:' + identity.scope + ':' + id)
       }
       setIdentity(nextIdentity)
-    } catch {
+    } catch (failure) {
       setIdentity(null)
-      setError(logout ? 'Signed out in this tab. Server logout could not be confirmed.' :
+      setError(failure instanceof RateLimitError ? failure.message : deleting && !logout ? 'Could not confirm deletion. Retry the session to check your access.' : logout ? 'Signed out in this tab. Server logout could not be confirmed.' :
         'Could not verify your session. Check the local service and retry.')
     } finally {
       setBusy(false)
@@ -93,11 +97,22 @@ export function Account({ preview,children }: Props) {
         </button>
         <button onClick={() => setConfirm(false)}>Cancel</button>
       </>}
+      {identity?.kind==='shared' && !deleting && <button onClick={()=>setDeleting(true)}>Delete account</button>}
+      {identity?.kind==='shared' && deleting && <>
+        <p className="hint w-full">This permanently ends access, closes open transactions and queues your sign-in and private data for deletion. Anonymous booking history stays with the other participant.</p>
+        <button onClick={()=>run(async ()=>{
+          await auth.deleteAccount(identity)
+          setMessage('Access closed. Account deletion is queued.')
+          return null
+        })}>Confirm account deletion</button>
+        <button onClick={()=>setDeleting(false)}>Keep account</button>
+      </>}
       {saved && <button onClick={() => run(async () => {
         await auth.signOut()
         return null
       }, true)}>Sign out</button>}
     </fieldset>
+    {message && <p role="status">{message}</p>}
     {error && <p className="w-full" role="alert">{error}</p>}
   </section>
     {busy ? null : identity ? children(auth,identity) : preview}

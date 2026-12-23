@@ -46,6 +46,20 @@ try {
   for (const ctx of repeat) assert.deepEqual(ctx.actors,first.actors)
   await denied(b.command('switch_demo',{expected_scope:second.scope,target_actor:first.actors.holder}))
   await denied(b.command('reset_demo',{expected_scope:first.scope}))
+  const ctx={expected_scope:first.scope,expected_actor:first.actors.seeker}
+  const listing=(await a.rpc('marketplace',ctx)).offers[0]
+  const report={...ctx,operation:'report',subject_id:listing.id,expected_version:listing.version,reason_code:'duplicate',command_key:crypto.randomUUID()}
+  await denied(a.rpc('safety_command',{...report,operation:'remove'}))
+  await denied(a.rpc('request_account_deletion',ctx))
+  await denied(b.rpc('safety_command',report))
+  assert.equal((await a.rpc('marketplace',ctx)).reviews,null)
+  for (let i=0;i<5;i++) {
+    const result=await a.rpc('safety_command',{...report,command_key:crypto.randomUUID()})
+    if (i===0) assert.equal(result.ok,true)
+    else assert.equal(result.code,'ALREADY_REPORTED')
+  }
+  await assert.rejects(a.rpc('safety_command',{...report,command_key:crypto.randomUUID()}),/Try again in [0-9]+ seconds/)
+  console.log('PASS: scoped reporting, moderator denial and HTTP rate limiting')
   const verifyReset = await checkOffer(config,a,b,first,second)
   const switched = await a.command('switch_demo',{expected_scope:first.scope,target_actor:first.actors.holder})
   assert.equal(switched.active,'holder')

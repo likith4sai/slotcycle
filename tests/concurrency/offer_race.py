@@ -67,7 +67,7 @@ def command(db, scope, identity, op, target, key=None, version=1):
         return invoke(db, scope, identity, op, target, key or uuid4(), version)
 
 
-def compete(db, scope, booking, calls, *, wait_until=None):
+def compete(db, scope, booking, calls, *, wait_until=None, execute=invoke):
     """Hold the fixture booking until every backend is observed waiting.
     Connection errors and timeouts always fail the run. No automatic retries.
     """
@@ -80,7 +80,7 @@ def compete(db, scope, booking, calls, *, wait_until=None):
             with connect(worker=True) as conn, conn.transaction():
                 authorize(conn, who)
                 start.wait()
-                return invoke(conn, scope, who, op, target, key)
+                return execute(conn, scope, who, op, target, key)
         except BaseException:
             start.abort()
             raise

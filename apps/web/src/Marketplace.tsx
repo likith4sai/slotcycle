@@ -1,6 +1,9 @@
 import { Alerts, Watches, WatchEditor } from './Watches.tsx'
 import type { Draft } from './Watches.tsx'
 import type { Watch, Notice } from './market.ts'
+import { SafetyForm, ReviewQueue } from './Safety.tsx'
+import type { SafetyDialog } from './Safety.tsx'
+import { RateLimitError } from './session.ts'
 import { currentMatch, currentSwap, swapLegs } from './market.ts'
 import { SwapEditor, SwapLeg, SwapMatches } from './Swaps.tsx'
 import { useEffect, useRef, useState } from 'react'
@@ -11,7 +14,7 @@ import { paise, snapshot } from './market.ts'
 import type { Activity, Booking, Intent, Offer, Snapshot, SwapMatch } from './market.ts'
 import type { Identity, SessionClient } from './session.ts'
 
-type Selection = { kind:'edit' | 'withdraw', row:Booking } | { kind:'request', row:Offer, watch?:Watch }
+type Selection = SafetyDialog | { kind:'edit' | 'withdraw', row:Booking } | { kind:'request', row:Offer, watch?:Watch }
   | { kind:'approve' | 'confirm' | 'cancel' | 'decline' | 'retract', row:Activity }
   | { kind:'swap-edit' | 'swap-withdraw', row:Booking } | { kind:'swap-propose', row:Booking, match:SwapMatch }
 type Submit = (action:string, params:Intent['params'])=>void
@@ -52,7 +55,8 @@ function Editor({ booking, submit }: { booking:Booking, submit:Submit }) {
   </form>
 }
 
-function Decision({ selected,submit,requested }: {selected:Selection,submit:Submit,requested:boolean}) {
+function Decision({ selected,submit,requested,choose,demo }: {selected:Selection,submit:Submit,requested:boolean,choose:(s:Selection)=>void,demo:boolean}) {
+  if (selected.kind==='report'||selected.kind==='review') return <SafetyForm dialog={selected} submit={submit} demo={demo}/>
   const swapSubmit = (operation:string,args:Record<string,unknown>)=>submit('swap_command',{operation,args})
   if (selected.kind==='swap-edit') return <SwapEditor row={selected.row} submit={swapSubmit}/>
   if (selected.kind==='swap-withdraw') return <>
@@ -69,6 +73,7 @@ function Decision({ selected,submit,requested }: {selected:Selection,submit:Subm
     <button className="action" disabled={requested} onClick={()=>swapSubmit('propose',{
       own:selected.match.own,ownVersion:selected.match.ownVersion,other:selected.match.other.id,otherVersion:selected.match.other.version,
     })}>{requested?'Proposal already pending':'Propose swap'}</button>
+    <button className="link" onClick={()=>choose({kind:'report',target:selected.match.other})}>Report listing</button>
   </>
   if (selected.kind === 'edit') return <Editor booking={selected.row} submit={submit} />
   const {kind,row} = selected
@@ -112,11 +117,12 @@ function Decision({ selected,submit,requested }: {selected:Selection,submit:Subm
       <><p className="hint">{help}</p><div className="actions">
         <button className="action" onClick={act}>{label}</button>
       </div></>}
+    {selected.kind==='request' && <button className="link" onClick={()=>choose({kind:'report',target:selected.row})}>Report listing</button>}
   </>
 }
 
 const statusLabels:Record<string,string> = {
-  available:'Ready to list', active:'Listed', pending:'Requested', held:'On hold',
+  removed:'Removed', available:'Ready to list', active:'Listed', pending:'Requested', held:'On hold',
   changed:'Price changed', withdrawn:'Withdrawn', declined:'Declined', completed:'Completed', conflict:'Another request approved',
   expired:'Expired', cancelled:'Cancelled',
 }
@@ -156,6 +162,8 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
           {swap && <button className="minor" onClick={()=>choose({kind:'decline',row})}>Decline</button>}
         </>}
         {!wallet && !row.owner && state==='pending' && swap && <button className="minor" onClick={()=>choose({kind:'retract',row})}>Withdraw proposal</button>}
+        {!wallet && row.reportListing && row.reportVersion && ['pending','held'].includes(state) &&
+          <button className="link" onClick={()=>choose({kind:'report',target:{id:row.reportListing!,version:row.reportVersion!,title:row.title}})}>Report listing</button>}
         {!wallet && state === 'held' && <>
           {!row.owner && <button className="action" onClick={()=>choose({kind:'confirm',row})}>{swap?'Confirm swap':'Confirm handoff'}</button>}
           <button className="minor" onClick={()=>choose({kind:'cancel',row})}>{swap?'Cancel swap hold':'Cancel hold'}</button>
@@ -166,12 +174,13 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
 }
 
 const success:Record<string,string> = {
-  watch_command:'Watch saved.', swap_command:'Swap updated.',
+  safety_command:'Report submitted.', watch_command:'Watch saved.', swap_command:'Swap updated.',
   publish_listing:'Offer published.', revise_listing:'Price updated.', withdraw_listing:'Offer withdrawn.',
   request_offer:'Request sent.', approve_proposal:'Hold started.', cancel_reservation:'Hold cancelled.',
   confirm_reservation:'Sample handoff completed.',
 }
 const errors:Record<string,string> = {
+  ALREADY_REPORTED:'You already have an open report for this listing.', INVALID_REPORT:'Choose a valid reason.',
   INVALID_SWAP:'Check the swap preferences and try again.',
   DUPLICATE_WATCH:'You already have this watch.',INVALID_WATCH:'Check the watch date, time and filters.',
   STALE_VERSION:'This booking changed. Review the latest details.',
@@ -265,7 +274,9 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
       sessionStorage.removeItem(key)
       remember(null)
       const op = intent.params.operation
-      if (result.ok && intent.action==='swap_command') {
+      if (result.ok && intent.action==='safety_command') {
+        if (op!=='read') notify(op==='report' ? 'Report submitted.' : op==='remove' ? 'Listing removed.' : 'Report dismissed.')
+      } else if (result.ok && intent.action==='swap_command') {
         const messages:Record<string,string>={publish:'Swap listed.',revise:'Swap preferences updated.',withdraw:'Swap withdrawn.',
           propose:'Swap proposal sent.',approve:'Both bookings held.',confirm:'Sample swap completed.',cancel:'Both bookings released.',
           decline:'Swap declined.',retract:'Proposal withdrawn.'}
@@ -281,8 +292,12 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
         }
       } else notify(result.ok ? success[intent.action]! : errors[result.code] || 'Action unavailable.')
       if (result.ok && !op) go(intent.action.endsWith('_listing') ? 'Wallet' : 'Activity')
-    } catch {
-      remember(intent)
+    } catch (error) {
+      if (error instanceof RateLimitError) {
+        sessionStorage.removeItem(key)
+        remember(null)
+        notify(error.message)
+      } else remember(intent)
     } finally {
       writing.current = false
       await refresh()
@@ -298,6 +313,12 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
   }
   function visit(n:Notice) {
     if (!data || writing.current) return
+    if (n.action==='removed' && !n.proposal) {
+      if (!n.read) submit('safety_command',{operation:'read',subject_id:n.id,expected_version:1,reason_code:'read'})
+      focus('')
+      go(n.mine?'Wallet':'Activity')
+      return
+    }
     if (!n.read) act('read',{id:n.id})
     if (n.proposal) {
       focus(n.proposal)
@@ -329,6 +350,8 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
       })}
       <button className="refresh" aria-label="Refresh offers" onClick={()=>void refresh()}><RefreshCw size={17}/></button>
     </nav>
+    {data?.reviews && data.reviews.length>0 && tab!=='Activity' &&
+      <button className="link" onClick={()=>{focus('');go('Activity')}}>Review reports ({data.reviews.length})</button>}
     {notice && <p className="notice" role="status">{notice}</p>}
     {saving && <p role="status">Saving and checking the latest status…</p>}
     {retry && !saving && <div className="notice" role="alert">
@@ -351,6 +374,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
             'Offer a whole booking at or below its face value, or list it for an equal-value swap. Listings close 15 minutes before showtime.' :
             'Requests do not reserve seats. A hold starts when the holder approves.'}
             {identity.kind === 'demo' && ' Switch roles above to see the other side.'}</p>
+          {tab==='Activity' && data.reviews && <ReviewQueue reports={data.reviews} open={review=>choose({kind:'review',review})}/>}
           {tab==='Activity' && focusId && <button className="link" onClick={()=>focus('')}>Show all activity</button>}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {tab === 'Wallet' ? data.wallet.map(row=>
@@ -362,7 +386,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     </div>}
     {draft && <Modal close={()=>edit(null)}><WatchEditor draft={draft} now={now} act={act}/></Modal>}
     {selected && !saving && !retry && <Modal close={()=>choose(null)}>
-      <Decision selected={selected} submit={submit}
+      <Decision selected={selected} submit={submit} choose={choose} demo={identity.kind==='demo'}
         requested={selected.kind === 'request' ? requests.some(r=>r.listing === selected.row.id) : selected.kind==='swap-propose' && requests.some(r=>r.counter && [r.listing,r.counter.id].includes(selected.match.own) && [r.listing,r.counter.id].includes(selected.match.other.id))} />
     </Modal>}
   </>

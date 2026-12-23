@@ -9,7 +9,7 @@ const member = { scope, kind: 'shared', active: 'member', actors: { member: cryp
 const tokens = { access_token:'stub-access', refresh_token:'stub-refresh', expires_in:3600 }
 function client(t, responses) {
   const memory=new Map()
-  const store={ getItem:k=>memory.get(k) ?? null, setItem:(k,v)=>memory.set(k,v), removeItem:k=>memory.delete(k) }
+  const store={get length(){return memory.size},key:i=>[...memory.keys()][i],getItem:k=>memory.get(k) ?? null, setItem:(k,v)=>memory.set(k,v), removeItem:k=>memory.delete(k) }
   const calls=[]
   t.mock.method(globalThis,'fetch',async (url, init)=>{
     calls.push({url, ...init})
@@ -76,4 +76,21 @@ test('Google exchange requires a pending one-use PKCE verifier',async t=>{
   await auth.signOut()
   await assert.rejects(auth.callback('sample-code'))
   assert.equal(calls.length,3)
+})
+
+test('retirement requires a member and clears only app state after server acknowledgement',async t=>{
+  const {auth,calls}=client(t,[tokens,demo,{ok:false},{ok:true,status:'queued'}])
+  await auth.guest()
+  auth.storage.setItem('offer:scope:actor','draft')
+  auth.storage.setItem('discovery','search')
+  auth.storage.setItem('unrelated','keep')
+  await assert.rejects(auth.deleteAccount(demo))
+  await assert.rejects(auth.deleteAccount(member))
+  assert.ok(auth.saved)
+  await auth.deleteAccount(member)
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{expected_scope:member.scope,expected_actor:member.actors.member})
+  assert.equal(auth.saved,null)
+  assert.equal(auth.storage.getItem('offer:scope:actor'),null)
+  assert.equal(auth.storage.getItem('discovery'),null)
+  assert.equal(auth.storage.getItem('unrelated'),'keep')
 })
