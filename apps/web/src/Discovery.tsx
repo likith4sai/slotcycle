@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUpRight, CalendarDays, ChevronDown, Search, Users, X, SlidersHorizontal } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, ChevronDown, Search, Users, X, SlidersHorizontal, Bookmark, Ticket } from 'lucide-react'
 import { cutoff, price, showDay, showTime } from './catalog.ts'
 import type { Show } from './catalog.ts'
 import { blank, discover, paise, splitPrice } from './market.ts'
@@ -23,10 +23,10 @@ export function Modal({ close, children }: { close: () => void, children: ReactN
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
     }
   }, [])
-  return <dialog aria-labelledby="detail" ref={ref} onCancel={close}
+  return <dialog aria-labelledby="detail" ref={ref} onCancel={e => { e.preventDefault(); close() }}
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="detail">
-      <button className="close" aria-label="Close details" onClick={close}><X size={20} /></button>
+      <button className="close" type="button" aria-label="Close details" onClick={close}><X size={20} /></button>
       {children}
     </div>
   </dialog>
@@ -77,10 +77,11 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
   const invalid = max && paise(max) === null ? 'Enter a total with up to two decimal places.' :
     from && to && from>to ? 'End time must be at or after start time.' : ''
   return <>
-    <div className="headline"><div>
+    <div className="headline discovery-head"><div>
       <p className="eyebrow">{live ? 'Sample offers · Hyderabad' : 'Sample bookings · Read only'}</p>
-      <h1>Find a show<span>.</span></h1>
-    </div>{list && <button className="action" onClick={list}>List tickets</button>}</div>
+      <h1>Find movie tickets<span>.</span></h1>
+      <p className="subheading">Find unused bookings, save your preferences or swap showtimes. This is a simulation — no real tickets or payments.</p>
+    </div>{list && <button className="action" onClick={list}><Ticket size={19} aria-hidden="true"/>List tickets</button>}</div>
       <div className="filters" role="search">
         <label className="search"><Search size={21} />
           <input type="search" value={query} aria-label="Movie, cinema or language" placeholder="Movie, cinema or language"
@@ -101,12 +102,12 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
         </label>
       </div>
     <div className="filter-tools">
-      <button aria-expanded={expanded} onClick={()=>expand(!expanded)}><SlidersHorizontal size={16} />
+      <button aria-expanded={expanded} aria-controls={expanded ? 'additional-filters' : undefined} onClick={()=>expand(!expanded)}><SlidersHorizontal size={16} />
         More filters{more ? ' (' + more + ')' : ''}</button>
-      {watch && <button className="save-search" onClick={()=>watch(filters)}>Save watch</button>}
+      {watch && <button className="save-search" onClick={()=>watch(filters)}><Bookmark size={16} aria-hidden="true"/>Save watch</button>}
       {Object.values(filters).some(Boolean) && <button onClick={()=>change(blank)}>Clear filters</button>}
     </div>
-    {expanded && <div className="extras">
+    {expanded && <div className="extras filter-panel" id="additional-filters">
       {(['language','format','theatre'] as const).map(k=>
         <label key={k}>{k === 'theatre' ? 'Cinema' : k === 'format' ? 'Format' : 'Language'}
           <select value={filters[k]} onChange={e=>change({[k]:e.target.value})}>
@@ -114,11 +115,11 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
             {[...new Set([...shows.map(s=>s[k]),filters[k]])].filter(Boolean).sort().map(v=><option key={v}>{v}</option>)}
           </select>
         </label>)}
-      <label>Max total (₹)<input value={max} inputMode="decimal" placeholder="Any" onChange={e=>change({max:e.target.value})} /></label>
+      <label>Max total (₹)<input value={max} inputMode="decimal" placeholder="Any" aria-invalid={Boolean(max && paise(max) === null)} onChange={e=>change({max:e.target.value})} /></label>
       <label>From (IST)<input type="time" value={from} onChange={e=>change({from:e.target.value})} /></label>
       <label>Until (IST)<input type="time" value={to} onChange={e=>change({to:e.target.value})} /></label>
     </div>}
-    {invalid && <p role="alert">{invalid}</p>}
+    {invalid && <p className="filter-error" role="alert">{invalid}</p>}
     <div className="summary flex items-center justify-between">
       <h2 aria-live="polite">{results.length} {results.length === 1 ? 'show' : 'shows'}</h2>
       <span>Earliest first · IST</span>
@@ -127,7 +128,7 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
         {results.map(s => <button key={s.id} className="show" onClick={() => choose(s)}>
           <Poster show={s} />
           <span className="info">
-            <span className="title">{s.title}<ArrowUpRight size={19} /></span>
+            <span className="title">{s.title}<ArrowUpRight size={19} aria-hidden="true" /></span>
             <span className="meta">{s.language} · {s.format}</span>
             <strong>{showDay(s.startsAt)} · {showTime(s.startsAt)}</strong>
             <span className="meta">{s.theatre}</span>
@@ -138,6 +139,10 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
           </span>
         </button>)}
       </div>
-      {!results.length && <p className="empty">No shows match these filters. {watch ? 'Save a watch to hear when one appears.' : 'Try a different date or seat count.'}</p>}
+      {!results.length && <div className="empty">
+        <Search size={26} aria-hidden="true" />
+        <h3>No shows match.</h3>
+        <p>{watch ? 'Save a watch to get notified when compatible tickets appear.' : 'Try a different movie, date or seat count.'}</p>
+      </div>}
   </>
 }

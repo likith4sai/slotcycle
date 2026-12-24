@@ -135,7 +135,7 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
   const expired = (row.status === 'held' && seconds === 0) ||
     (['available','active','pending','held'].includes(row.status) && Math.min(row.startsAt,!wallet && row.counter ? row.counter.startsAt : row.startsAt)-cutoff <= now)
   const state = expired ? 'expired' : row.status
-  return <article className="show ticket-row">
+  return <article className={'show ticket-row'+(legs?' has-swap':'')}>
     <Poster show={row} />
     <div className="info">
       <div><span className={'badge ' + state}>{state === 'pending' && !wallet && row.owner ?
@@ -149,7 +149,7 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
       {wallet && !swap && state==='active' && <p className="meta">{demand || 0} interested {demand===1?'person':'people'}</p>}
       {state !== 'available' && !swap && <p className="total">{price(row.totalPaise)} total</p>}
       {legs && <div className="swap-pair"><SwapLeg label="You give" show={legs.give}/><SwapLeg label="You receive" show={legs.receive}/></div>}
-      {state === 'held' && seconds !== null && <p className="countdown">Time left {Math.floor(seconds/60)}m {seconds%60}s</p>}
+      {state === 'held' && seconds !== null && <p className="countdown" role="timer">Time left {Math.floor(seconds/60)}m {seconds%60}s</p>}
       <div className="actions">
         {wallet && state === 'available' && <><button className="action" onClick={()=>choose({kind:'edit',row})}>Create offer</button>
           <button className="minor" onClick={()=>choose({kind:'swap-edit',row})}>List for swap</button></>}
@@ -342,14 +342,17 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
       {tabs.map((label,i)=>{
         const Icon = [Compass,Wallet,Bookmark,Inbox,Bell][i]!
         return <button key={label} aria-current={tab === label ? 'page' : undefined}
+          aria-describedby={label === 'Alerts' && unread ? 'unread-count' : label === 'Activity' && requests.length ? 'request-count' : undefined}
           onClick={()=>{go(label); focus(''); notify(''); void refresh()}}>
-          <Icon size={17} />{label}
+          <Icon size={19} aria-hidden="true" /><span>{label}</span>
           {label === 'Alerts' && unread>0 && <b aria-hidden="true">{unread}</b>}
           {label === 'Activity' && requests.length>0 && <b aria-hidden="true">{requests.length}</b>}
         </button>
       })}
-      <button className="refresh" aria-label="Refresh offers" onClick={()=>void refresh()}><RefreshCw size={17}/></button>
+      <button className="refresh" aria-label="Refresh offers" onClick={()=>void refresh()}><RefreshCw size={19} aria-hidden="true"/></button>
     </nav>
+    <span className="sr-only" id="unread-count">{unread} unread alerts</span>
+    <span className="sr-only" id="request-count">{requests.length} active requests or holds</span>
     {data?.reviews && data.reviews.length>0 && tab!=='Activity' &&
       <button className="link" onClick={()=>{focus('');go('Activity')}}>Review reports ({data.reviews.length})</button>}
     {notice && <p className="notice" role="status">{notice}</p>}
@@ -360,7 +363,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     </div>}
     {failed && <p role="alert">Could not load your bookings. <button className="link" onClick={()=>void refresh()}>Try again</button></p>}
     {!data && !failed && <p role="status">Loading your sample bookings…</p>}
-    {data && <div inert={saving || Boolean(retry)}>
+    {data && <div className="market-content" aria-busy={saving} inert={saving || Boolean(retry)}>
       {tab === 'Watches' ? <><Watches data={data} now={now} act={act} edit={edit}
         open={(row,watch)=>choose({kind:'request',row,watch})} />
         <SwapMatches data={data} now={now} open={(match,row)=>choose({kind:'swap-propose',row,match})}/></> :
@@ -381,7 +384,14 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
               <TicketRow key={row.booking} demand={row.id ? data.demand[row.id] : 0} row={row} now={now} choose={choose}/>) :
               data.activity.filter(row=>!focusId || row.id===focusId).map(row=><TicketRow key={row.id} row={row} now={now} choose={choose}/>)}
           </div>
-          {tab === 'Activity' && !data.activity.length && <p className="empty">Your requests and holds will appear here.</p>}
+          {tab === 'Wallet' && !data.wallet.length && <div className="empty">
+            <Wallet size={26} aria-hidden="true"/>
+            <h3>No bookings in your wallet</h3><p>Bookings you own will appear here.</p>
+          </div>}
+          {tab === 'Activity' && !data.activity.length && <div className="empty">
+            <Inbox size={26} aria-hidden="true"/>
+            <h3>No activity yet</h3><p>Your requests and holds will appear here.</p>
+          </div>}
         </>}
     </div>}
     {draft && <Modal close={()=>edit(null)}><WatchEditor draft={draft} now={now} act={act}/></Modal>}

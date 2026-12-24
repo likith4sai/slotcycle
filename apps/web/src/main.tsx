@@ -28,11 +28,12 @@ function Preview() {
 
 function App() {
   return <>
+    <a className="skip-link" href="#main-content">Skip to content</a>
     <header><div className="wrap flex items-center justify-between">
-      <div className="brand flex items-center gap-2"><span><Ticket size={23} /></span>SlotCycle</div>
-      <div className="city flex items-center gap-1.5"><MapPin size={17} />Hyderabad</div>
+      <div className="brand flex items-center gap-2"><span><Ticket size={23} aria-hidden="true" /></span>SlotCycle</div>
+      <div className="city flex items-center gap-1.5"><MapPin size={17} aria-hidden="true" />Hyderabad</div>
     </div></header>
-    <main className="wrap">
+    <main id="main-content" className="wrap" tabIndex={-1}>
       <Account preview={<Preview />}>{(client,identity)=>
         <Marketplace key={identity.scope+identity.active} client={client} identity={identity} />
       }</Account>

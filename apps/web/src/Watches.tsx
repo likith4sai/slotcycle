@@ -86,7 +86,8 @@ export function Watches({data,now,act,open,edit}:Props & {edit:(d:Draft)=>void})
   return <>
     <div className="headline"><h1>Watches<span>.</span></h1>
       <button className="action" onClick={()=>edit({})}>New watch</button></div>
-    {!active.length && <p className="guide">Save a film, date and seat count to find matching offers here.</p>}
+    <p className="guide">Save your ideal show. Matches appear automatically, and you choose whether to request one.</p>
+    {!active.length && <div className="empty"><Bell size={26} aria-hidden="true"/><h3>No saved watches</h3><p>Save a film, date and seat count to find matching offers here.</p></div>}
     {active.map(w=>{
       const c=w.criteria
       const matches=w.matches.map(m=>currentMatch(data,w,m.id)).filter((s):s is Offer=>!!s && s.startsAt-cutoff>now)
@@ -124,7 +125,7 @@ const labels:Record<string,string>={removed:'Listing removed',match:'New match',
 
 export function Alerts({data,now,visit}:{data:Snapshot,now:number,visit:(n:Notice)=>void}) {
   return <><h1>Alerts<span>.</span></h1>
-    {!data.alerts.length && <p>No alerts yet. Matches and request updates will appear here.</p>}
+    {!data.alerts.length && <div className="empty"><Bell size={26} aria-hidden="true"/><h3>No alerts yet</h3><p>Matches and request updates will appear here.</p></div>}
     {data.alerts.map(n=>{
       const source=data.activity.find(a=>a.id===n.proposal) || data.offers.find(s=>s.id===n.listing) || data.swapMatches.find(m=>m.own===n.swapOwn && m.other.id===n.listing)?.other
       const live=source && source.status==='held' && 'expires' in source && typeof source.expires==='number' && source.expires>now

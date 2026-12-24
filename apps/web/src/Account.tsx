@@ -41,7 +41,7 @@ export function Account({ preview,children }: Props) {
   }, [])
 
   if (client === null) return preview
-  if (!client) return <><p role="status">Local sign-in is unavailable. Preview only.</p>{preview}</>
+  if (!client) return <><p className="notice" role="status">Sign-in is unavailable. You can still explore the read-only preview.</p>{preview}</>
 
   async function run(action: () => Promise<Identity | null>, logout = false) {
     setBusy(true)
@@ -72,12 +72,12 @@ export function Account({ preview,children }: Props) {
   const other = demo && 'holder' in demo.actors ? demo.actors[next] : null
 
   return <><section className="account" aria-label="Session" aria-busy={busy}>
-    <div aria-live="polite">
+    <div className="session-status" aria-live="polite">
       {busy ? 'Checking session…' : identity ?
         <b>{demo ? 'Private demo · ' + (demo.active === 'holder' ? 'Ticket holder' : 'Ticket seeker') :
           'Signed in · Member'}</b> : 'Local preview'}
     </div>
-    <fieldset disabled={busy} className="flex flex-wrap gap-2">
+    <fieldset disabled={busy} className="account-controls" aria-label="Account actions">
       {!saved && <>
         <button className="primary" onClick={() => run(() => auth.guest())}>Try demo</button>
         {auth.config.google && <button onClick={() => run(async () => {
@@ -87,7 +87,7 @@ export function Account({ preview,children }: Props) {
       </>}
       {saved && !identity && <button onClick={() => run(() => auth.command('open_session'))}>Retry session</button>}
       {demo && other && !confirm && <>
-        <button onClick={() => run(() => auth.command('switch_demo',
+        <button className="switch-role" onClick={() => run(() => auth.command('switch_demo',
           { expected_scope: demo.scope, target_actor: other }))}>Switch to {next}</button>
         <button onClick={() => setConfirm(true)}>Reset demo</button>
       </>}
@@ -97,7 +97,7 @@ export function Account({ preview,children }: Props) {
         </button>
         <button onClick={() => setConfirm(false)}>Cancel</button>
       </>}
-      {identity?.kind==='shared' && !deleting && <button onClick={()=>setDeleting(true)}>Delete account</button>}
+      {identity?.kind==='shared' && !deleting && <button className="quiet danger" onClick={()=>setDeleting(true)}>Delete account</button>}
       {identity?.kind==='shared' && deleting && <>
         <p className="hint w-full">This permanently ends access, closes open transactions and queues your sign-in and private data for deletion. Anonymous booking history stays with the other participant.</p>
         <button onClick={()=>run(async ()=>{
@@ -107,12 +107,12 @@ export function Account({ preview,children }: Props) {
         })}>Confirm account deletion</button>
         <button onClick={()=>setDeleting(false)}>Keep account</button>
       </>}
-      {saved && <button onClick={() => run(async () => {
+      {saved && <button className="quiet" onClick={() => run(async () => {
         await auth.signOut()
         return null
       }, true)}>Sign out</button>}
     </fieldset>
-    {message && <p role="status">{message}</p>}
+    {message && <p className="w-full" role="status">{message}</p>}
     {error && <p className="w-full" role="alert">{error}</p>}
   </section>
     {busy ? null : identity ? children(auth,identity) : preview}

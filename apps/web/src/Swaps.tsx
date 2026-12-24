@@ -47,9 +47,9 @@ export function SwapEditor({row,submit}:{row:Booking,submit:Submit}) {
 
 export function SwapMatches({data,now,open}:{data:Snapshot,now:number,open:(m:SwapMatch,own:Booking)=>void}) {
   const active=data.wallet.filter(b=>b.swapPreferences && b.status==='active' && b.id)
-  return <section className="swap-section">
-    <h2>Reciprocal swaps</h2>
-    {!active.length && <p className="hint">List a booking for swap in Wallet to find compatible exchanges.</p>}
+  return <section className="swap-section" aria-labelledby="swap-heading">
+    <h2 id="swap-heading">Reciprocal swaps</h2>
+    {!active.length && <p className="hint">List a booking for swap in Wallet to find people who want your show and have a show you want.</p>}
     {active.map(own=>{
       const matches=data.swapMatches.filter(m=>m.own===own.id && currentSwap(data,m,now))
       return <article className="watch-card" key={own.booking}>
