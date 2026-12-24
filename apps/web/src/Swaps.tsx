@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useDraft } from './drafts.ts'
 import { sampleShows, price, showDay, showTime } from './catalog.ts'
 import type { Show } from './catalog.ts'
 import type { Booking, Snapshot, SwapMatch, SwapPreferences } from './market.ts'
@@ -17,7 +17,7 @@ export function SwapLeg({label,show}:{label:string,show:Show | Booking}) {
 }
 
 export function SwapEditor({row,submit}:{row:Booking,submit:Submit}) {
-  const [c,set] = useState<SwapPreferences>(row.swapPreferences ?? {from:'00:00',to:'23:59',near:'',cinemas:[]})
+  const [c,set] = useDraft<SwapPreferences>(row.swapPreferences ?? {from:'00:00',to:'23:59',near:'',cinemas:[]})
   const editing=row.status==='active'
   const error=!c.from || !c.to || c.from>c.to ? 'Choose a valid time range.' :
     c.near && (c.near<c.from || c.near>c.to) ? 'Preferred time must be inside the range.' : ''

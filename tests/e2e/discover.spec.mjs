@@ -10,6 +10,17 @@ test('search, exact quantity, reset, details and keyboard dismissal', async ({ p
   await expect(page.locator('main')).toBeFocused()
   await expect(page.locator('.show')).toHaveCount(6)
   await expect(page.getByText(/Sample bookings/)).toBeVisible()
+  await page.getByRole('button',{name:'Find tickets'}).click()
+  await expect(page.getByRole('searchbox')).toBeFocused()
+  for (const name of ['List tickets','Swap tickets','How it works']) {
+    const action=page.getByRole('button',{name,exact:true})
+    await action.click()
+    const dialog=page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(action).toBeFocused()
+  }
   const more = page.getByRole('button', {name:'More filters'})
   await more.click()
   await expect(more).toHaveAttribute('aria-expanded','true')

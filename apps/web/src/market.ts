@@ -4,7 +4,7 @@ import { cutoff, findShows } from './catalog.ts'
 export type Offer = Show & { version:number, status:string }
 export type SwapPreferences = {from:string,to:string,near:string,cinemas:string[]}
 export type Booking = Omit<Offer,'id'> & { id:string | null, booking:string, face:number, swapPreferences?:SwapPreferences | null }
-export type Activity = Offer & { reportListing?:string, reportVersion?:number, listing:string, owner:boolean, reservation:string | null, expires:number | null, counter?:Show | null }
+export type Activity = Offer & { timeline?:{action:string,at:string}[], reportListing?:string, reportVersion?:number, listing:string, owner:boolean, reservation:string | null, expires:number | null, counter?:Show | null }
 export type SwapMatch = {own:string,ownVersion:number,other:Offer}
 export type Criteria = {
   movie:string, day:string, count:number, from:string, to:string, max:number | null,
@@ -19,7 +19,7 @@ export type Notice = {title?:string,mine?:boolean,id:string,action:string,read:b
 export type Snapshot = {
   watches:Watch[], alerts:Notice[], demand:Record<string,number>, wallet:Booking[], offers:Offer[], activity:Activity[], serverTime:number,
   swapMatches:SwapMatch[],reviews?:Review[] | null }
-export type Intent = { action:string, params:Record<string, unknown> }
+export type Intent = { draft?:string, action:string, params:Record<string, unknown> }
 
 export function snapshot(raw: unknown) {
   const data = raw as Snapshot
@@ -79,4 +79,15 @@ export function watchExpiry(day:string,to:string) {
 export function currentMatch(data:Snapshot,watch:Watch,id:string) {
   const ref = watch.matches.find(m=>m.id === id)
   return data.offers.find(o=>o.id === id && o.version === ref?.version)
+}
+
+export function deadline(row:Activity) {
+  return Math.min(row.expires ?? Infinity, Math.min(row.startsAt,row.counter?.startsAt ?? Infinity)-cutoff)
+}
+
+export function priority(row:Activity,now:number) {
+  if (deadline(row)<=now) return 4
+  if (row.status==='held') return row.owner ? 1 : 0
+  if (row.status==='pending') return row.owner ? 2 : 3
+  return 4
 }

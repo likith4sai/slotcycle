@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUpRight, CalendarDays, ChevronDown, Search, Users, X, SlidersHorizontal, Bookmark, Ticket } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, ChevronDown, Search, Users, X, SlidersHorizontal, Bookmark, Ticket, ArrowLeftRight } from 'lucide-react'
 import { cutoff, price, showDay, showTime } from './catalog.ts'
 import type { Show } from './catalog.ts'
 import { blank, discover, paise, splitPrice } from './market.ts'
@@ -8,7 +8,7 @@ import type { Booking, Filters } from './market.ts'
 
 export function Poster({ show }: { show: Pick<Show,'title' | 'style'> }) {
   return <div aria-hidden="true" className={'poster ' + show.style}>
-    <i /><b>{show.title}</b>
+    <b>{show.title}</b>
   </div>
 }
 
@@ -61,8 +61,10 @@ function savedFilters() {
 }
 
 export function Discovery<T extends Show>({ shows, now, choose, live=false, list, watch }: {
-  shows:T[], now:number, choose:(show:T)=>void, live?:boolean, list?:()=>void, watch?:(filters:Filters)=>void
+  shows:T[], now:number, choose:(show:T)=>void, live?:boolean, list?:(swap:boolean)=>void, watch?:(filters:Filters)=>void
 }) {
+  const search = useRef<HTMLInputElement>(null)
+  const [guide,explain] = useState<'offer'|'swap'|null>(null)
   const [filters,set] = useState<Filters>(savedFilters)
   const { query,date,count,language,format,theatre,max,from,to } = filters
   function change(next:Partial<Filters>) {
@@ -77,14 +79,33 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
   const invalid = max && paise(max) === null ? 'Enter a total with up to two decimal places.' :
     from && to && from>to ? 'End time must be at or after start time.' : ''
   return <>
-    <div className="headline discovery-head"><div>
-      <p className="eyebrow">{live ? 'Sample offers · Hyderabad' : 'Sample bookings · Read only'}</p>
-      <h1>Find movie tickets<span>.</span></h1>
-      <p className="subheading">Find unused bookings, save your preferences or swap showtimes. This is a simulation — no real tickets or payments.</p>
-    </div>{list && <button className="action" onClick={list}><Ticket size={19} aria-hidden="true"/>List tickets</button>}</div>
+    <section className="cinema" aria-labelledby="browse-heading">
+      <p className="eyebrow">{live ? 'Simulation · Hyderabad' : 'Sample bookings · Read only'}</p>
+      <h1 id="browse-heading">Movie ticket exchange<span>.</span></h1>
+      <p>Explore Hyderabad showtimes with fictional bookings. No payments.</p>
+      <div className="intents">
+        <button onClick={()=>search.current?.focus()}><Search size={17} aria-hidden="true"/>Find tickets</button>
+        <button onClick={()=>list ? list(false) : explain('offer')}><Ticket size={17} aria-hidden="true"/>List tickets</button>
+        <button onClick={()=>list ? list(true) : explain('swap')}><ArrowLeftRight size={17} aria-hidden="true"/>Swap tickets</button>
+      </div>
+    </section>
+    {guide && <Modal close={()=>explain(null)}>
+      <p className="eyebrow">Read-only preview</p>
+      <h2 id="detail">{guide==='offer'?'List tickets':'Swap tickets'}</h2>
+      {guide==='offer' ? <ol className="steps">
+        <li><b>Choose a booking</b>In the interactive demo, open Wallet and choose Create offer.</li>
+        <li><b>Set the total</b>Keep seats together. For example, two ₹300 seats can be listed together for up to ₹600.</li>
+        <li><b>Review requests</b>Approve one request in Activity to start a temporary hold.</li>
+      </ol> : <ol className="steps">
+        <li><b>Choose List for swap in Wallet</b>Try Last Mile in both demo roles. Choose the cinemas and times you would accept.</li>
+        <li><b>Check Watches</b>Both people must want each other’s show. Film, date, language, format, seat count and face value must match.</li>
+        <li><b>Propose a swap</b>Approval holds both bookings. Confirmation exchanges them together in the simulation.</li>
+      </ol>}
+      <button className="action" onClick={()=>explain(null)}>Back to shows</button>
+    </Modal>}
       <div className="filters" role="search">
         <label className="search"><Search size={21} />
-          <input type="search" value={query} aria-label="Movie, cinema or language" placeholder="Movie, cinema or language"
+          <input ref={search} type="search" value={query} aria-label="Movie, cinema or language" placeholder="Movie, cinema or language"
             onChange={e => change({query:e.target.value})} />
         </label>
         <label><CalendarDays size={19} />
@@ -124,7 +145,7 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
       <h2 aria-live="polite">{results.length} {results.length === 1 ? 'show' : 'shows'}</h2>
       <span>Earliest first · IST</span>
     </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="shows">
         {results.map(s => <button key={s.id} className="show" onClick={() => choose(s)}>
           <Poster show={s} />
           <span className="info">
@@ -133,7 +154,7 @@ export function Discovery<T extends Show>({ shows, now, choose, live=false, list
             <strong>{showDay(s.startsAt)} · {showTime(s.startsAt)}</strong>
             <span className="meta">{s.theatre}</span>
             <span className="row">
-              <span>{s.seats.length === 1 ? '1 seat' : s.seats.length + ' together'}</span>
+              <span className="seat-count"><Users size={15} aria-hidden="true"/>{s.seats.length === 1 ? '1 seat' : s.seats.length + ' together'}</span>
               <span><b>{price(s.totalPaise)}</b> total</span>
             </span>
           </span>

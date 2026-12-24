@@ -93,7 +93,7 @@ See the Phase 3B [database and browser test run](https://github.com/likith4sai/s
 
 The HTTP and Chromium tests each create two anonymous users. Signing out ends their sessions. The Auth user rows remain until the disposable stack is discarded. CI runs these steps against a fresh database and removes its own containers and data after the job.
 
-**No secrets in Git.** The helper captures local CLI status and passes the publishable key and loopback URL to the child process. If key autodetection fails, set VITE_SUPABASE_PUBLISHABLE_KEY in your shell to the local sb_publishable_ value. Do not copy the full status output into an issue or chat. For manual setup, use apps/web/.env.local with the public key and VITE_SUPABASE_URL=http://127.0.0.1:54321, then run npm run test:auth:local or npm run dev. Remove that optional file to return to the offline preview. Only loopback targets on port 54321 are accepted. Keep the app at http://127.0.0.1:5173/ when testing OAuth.
+**No secrets in Git.** The helper captures local CLI status and passes the publishable key and loopback URL to the child process. If key autodetection fails, set VITE_SUPABASE_PUBLISHABLE_KEY in your shell to the local sb_publishable_ value. Do not copy the full status output into an issue or chat. For manual setup, use apps/web/.env.local with the public key and VITE_SUPABASE_URL=http://127.0.0.1:54321, then run npm run test:auth:local or npm run dev. Remove that optional file to return to the offline preview. Local builds accept loopback targets on port 54321. Keep the app at http://127.0.0.1:5173/ when testing OAuth.
 
 ### Optional Google login
 
@@ -199,10 +199,36 @@ Check job failures and the age of the oldest row in `private.deletion_requests`.
 
 Default limits per Auth user per minute are 5 reports, 6 demo creations/resets, 15 listing or watch saves, 20 requests or proposals and 180 other recorded actions. Replaying the same command key does not consume another slot. A throttled command rolls back and the UI shows a retry delay.
 
-Before public use, configure and test bot protection on anonymous sign-in, Auth and gateway rate limits, approved OAuth redirects and hosted origin restrictions. Per-user write limits alone cannot prevent mass anonymous sign-ups. The client still targets loopback. Verify the moderator role, cleanup schedule and two-member flow in staging before enabling hosted access.
+Before public use, configure and test bot protection on anonymous sign-in, Auth and gateway rate limits, approved OAuth redirects and hosted origin restrictions. Per-user write limits alone cannot prevent mass anonymous sign-ups. Hosted builds require an explicitly pinned origin, project and public Turnstile site key. Verify the moderator role, cleanup schedule and two-member flow in staging before enabling hosted access.
 
 ## Phase 5B · Interface and accessibility
 
 The discovery page explains the simulated redistribution workflow, with visible search filters, prominent bundle totals and a clear watch action. The signed-in interface keeps role switching and account actions grouped separately from the five marketplace destinations. Mobile navigation retains its icons and active state. Empty states explain what to do next; paired swap legs are shown side by side only when space permits. Booking dialogs preserve their accessible names, keyboard dismissal and focus return. A skip link, focus rings, alert descriptions, a non-announcing reservation timer and reduced-motion handling support keyboard and assistive-technology use.
 
-No migration, API, dependency or authentication configuration was changed in this phase. The frontend checks passed (18 unit tests, all 182 modeled schedules, lint and production build). The six focused Playwright browser cases passed at 320, 390 and 1440 CSS pixels using Chromium 158 as a temporary substitute because the pinned Chromium download was unavailable. They cover discovery, navigation, dialog keyboard interaction, filtering errors and demo session controls with mocked API responses. The live database/browser integration and hosted accessibility checks remain release gates, not claims of this frontend-only validation.
+The original Phase 5B interface pass did not change the API. The frontend checks passed (18 unit tests, all 182 modeled schedules, lint and production build). The six focused Playwright browser cases passed at 320, 390 and 1440 CSS pixels using Chromium 158 as a temporary substitute because the pinned Chromium download was unavailable. They cover discovery, navigation, dialog keyboard interaction, filtering errors and demo session controls with mocked API responses. The live database/browser integration and hosted accessibility checks remain release gates, not claims of this frontend-only validation.
+
+## Audit fixes and upgrade
+
+Existing local stacks need the request lifecycle migration. Run the following from the repository root with Docker running and the Supabase CLI on PATH. Keep the existing database.
+
+```sh
+supabase start
+supabase migration up --local
+npm run dev:local
+```
+
+On Windows, if the CLI is in the SlotCycleTools folder from the initial setup, first run `$env:Path = "$env:LOCALAPPDATA\SlotCycleTools;$env:Path"` in the current PowerShell window. The offline preview uses `npm run dev`. The interactive build shows **Try demo**.
+
+- Open a show and request it. Withdraw the request in Activity or switch to the holder and decline it. Both actions close just that request. Open Request history for the participant timeline.
+- To try a swap, list Last Mile from each demo wallet with unrestricted times and cinemas. Open Watches to propose, switch roles to approve and return to confirm.
+- Profile uses a tab-local preset alias and a per-role default for new watch alerts. Existing watches keep their own setting. Session storage retains interrupted editor values for up to 30 minutes. Reopen the same editor with the same account, actor and revision. Dismiss, save, reset or sign out to clear the applicable drafts. An expired guest cannot resume as a different guest.
+- When marketplace reads fail, only fictional examples are shown. Retry the connection before continuing. If a write response is missing, use Retry safely to replay the same command key.
+- Original generated poster art is served locally as four WebP files. No runtime image service or new npm dependency is required.
+
+### Staging configuration
+
+Build from the repository root with `npm run build` and serve `apps/web/dist` at the root of the HTTPS origin. Configure the public build variables listed in `apps/web/.env.example`. The project URL must be exactly `https://<20-character-project-ref>.supabase.co`. Set the identical ref in `VITE_SUPABASE_PROJECT_REF`, the exact HTTPS browser origin without a trailing slash in `VITE_SITE_ORIGIN`, and the public Turnstile site key in `VITE_TURNSTILE_SITE_KEY`. Unknown origins fall back to the preview. Never put a CAPTCHA secret, OAuth secret, database password or service key in the build.
+
+Enable Turnstile enforcement in Supabase Auth with its server-side secret and allow the app hostname in Cloudflare. Verify a missing or invalid token is rejected by the hosted service. If using a CSP, allow the Turnstile script and frame on `https://challenges.cloudflare.com` and connections to the pinned project. Keep Google login off until the provider and exact callback allowlist are configured.
+
+Before opening public access, validate the two-member flow with disposable staging accounts, moderation and deletion, scheduled maintenance, privacy of logs and recovery from backup. Check keyboard and zoom on target devices and run the timed usability exercise in the product plan. The simulation cannot verify actual admission, issuer transfer rules or real seating aisles.

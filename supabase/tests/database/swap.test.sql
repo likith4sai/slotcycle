@@ -1,5 +1,5 @@
 begin;
-select plan(8);
+select plan(9);
 select ok(not has_function_privilege('anon','api.swap_command(uuid,uuid,text,jsonb,uuid)','execute')
  and not has_function_privilege('authenticated','sc_internal.apply_swap(uuid,uuid,text,jsonb)','execute')
  and not has_function_privilege('authenticated','sc_internal.lock_swap(uuid,uuid[])','execute')
@@ -98,6 +98,25 @@ begin
 end
 $test$;
 select pass('Deferred foreign keys forbid a missing counter leg');
+
+-- Restore the same hold before testing cancellation by the other participant.
+savepoint requester_cancel;
+do $test$
+declare f swap_fixture; result jsonb;
+begin
+ select * into strict f from swap_fixture;
+ perform api.switch_demo(f.sid,f.seeker);
+ result:=api.swap_command(f.sid,f.seeker,'cancel',jsonb_build_object('id',f.rid,'version',1),gen_random_uuid());
+ if result->>'status' is distinct from 'cancelled'
+   or (select count(*) from private.allocations where reservation_id=f.rid and released_at is not null)<>2
+   or (select count(*) from private.listings where id in (f.al,f.bl) and state='active')<>2
+   or not exists(select from jsonb_array_elements(api.marketplace(f.sid,f.seeker)->'activity') item
+     where item->>'id'=f.pid::text and item#>>'{timeline,2,action}'='cancelled')
+ then raise exception 'Requester did not release the pair with recorded history'; end if;
+end
+$test$;
+rollback to requester_cancel;
+select pass('Requester can cancel both legs with a recorded timeline');
 
 do $test$
 declare f swap_fixture; result jsonb;

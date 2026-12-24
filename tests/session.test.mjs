@@ -94,3 +94,38 @@ test('retirement requires a member and clears only app state after server acknow
   assert.equal(auth.storage.getItem('discovery'),null)
   assert.equal(auth.storage.getItem('unrelated'),'keep')
 })
+
+test('hosted guest is bound to the exact project, app origin and verification token',async t=>{
+  const site='https://demo.example.org'
+  const host={project:'abcdefghij1234567890',site,current:site,captcha:'public_site_key'}
+  const url='https://'+host.project+'.supabase.co'
+  for (const other of [{...host,current:site+'.evil.test'},{...host,captcha:''},{...host,project:'z'.repeat(20)}])
+    assert.throws(()=>configuration(url,conf.key,'false',other))
+  assert.throws(()=>configuration(conf.origin,conf.key,'false',host))
+  assert.throws(()=>configuration(url+'.invalid',conf.key,'false',host))
+  const {auth,calls}=client(t,[tokens,demo])
+  auth.config=configuration(url,conf.key,'false',host)
+  await assert.rejects(auth.guest(),/verification/)
+  assert.equal(calls.length,0)
+  await auth.guest('challenge')
+  assert.deepEqual(JSON.parse(calls[0].body),{data:{},gotrue_meta_security:{captcha_token:'challenge'}})
+})
+
+test('simultaneous reads share one refresh and expired credentials release the sign-in screen',async t=>{
+  const {auth,calls}=client(t,[{...tokens,expires_in:1},{...tokens,expires_in:1},demo,tokens,demo,demo,new Response('',{status:401})])
+  await auth.guest()
+  await Promise.all([auth.command('open_session'),auth.command('open_session')])
+  assert.equal(calls.filter(call=>call.url.includes('refresh_token')).length,2)
+  let expired=false
+  auth.expired=()=>{ expired=true }
+  await assert.rejects(auth.command('open_session'),/Sign in/)
+  assert.equal(auth.saved,null)
+  assert.ok(expired)
+})
+
+test('a forbidden operation leaves valid credentials available for permitted actions', async t=>{
+  const {auth}=client(t,[tokens,demo,new Response('',{status:403}),demo])
+  await auth.guest()
+  await assert.rejects(auth.rpc('safety_command',{}),/Session unavailable/)
+  assert.deepEqual(await auth.command('open_session'),demo)
+})

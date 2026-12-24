@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { paise, splitPrice, discover, blank, snapshot, currentSwap, swapLegs } from '../apps/web/src/market.ts'
+import { paise, splitPrice, discover, blank, snapshot, currentSwap, swapLegs, priority, deadline } from '../apps/web/src/market.ts'
 import { sampleShows } from '../apps/web/src/catalog.ts'
 
 test('decimal prices and split previews preserve every paise',()=>{
@@ -41,4 +41,16 @@ test('reciprocal match opens only for the current owned version and both cutoffs
   assert.equal(currentSwap(data,match,Math.min(own.startsAt,other.startsAt)-900000),undefined)
   assert.equal(swapLegs({...match.other,counter:own,owner:true}).give.id,other.id)
   assert.equal(swapLegs({...match.other,counter:own,owner:false}).give.id,own.id)
+})
+
+test('priority changes at the exact deadline and includes the earlier leg of a swap',()=>{
+  const now=Date.now()
+  const hold={startsAt:now+3600000,counter:{startsAt:now+901000},expires:now+300000,status:'held',owner:false}
+  assert.equal(deadline(hold),now+1000)
+  assert.equal(priority(hold,now+999),0)
+  assert.equal(priority(hold,now+1000),4)
+  assert.equal(priority({...hold,owner:true},now),1)
+  assert.equal(priority({...hold,status:'pending',owner:true},now),2)
+  assert.equal(priority({...hold,status:'pending'},now),3)
+  assert.equal(priority({...hold,expires:now},now),4)
 })

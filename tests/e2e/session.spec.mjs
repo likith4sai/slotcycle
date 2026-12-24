@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test'
 test('local session controls with a simulated Supabase endpoint', async ({ page }) => {
   const scope = crypto.randomUUID()
   const actors = { seeker: crypto.randomUUID(), holder: crypto.randomUUID() }
+  let offline=false
   let active = 'seeker', resets = 0, signups = 0
   await page.route('http://127.0.0.1:54321/**', async route => {
     const req = route.request()
@@ -15,6 +16,7 @@ test('local session controls with a simulated Supabase endpoint', async ({ page 
     if (path.endsWith('/logout')) return route.fulfill({headers,json:{}})
     expect(req.headers().authorization).toBe('Bearer example')
     expect(req.headers()['content-profile']).toBe('api')
+    if (path.endsWith('/marketplace') && offline) return route.fulfill({headers,status:503,json:{}})
     if (path.endsWith('/marketplace')) return route.fulfill({headers,json:{
       wallet:[],offers:[],activity:[],watches:[],alerts:[],demand:{},serverTime:Date.now(),
     }})
@@ -35,15 +37,37 @@ test('local session controls with a simulated Supabase endpoint', async ({ page 
   await nav.getByRole('button',{name:'Watches',exact:true}).click()
   await expect(nav.getByRole('button',{name:'Watches',exact:true})).toHaveAttribute('aria-current','page')
   await expect(page.getByText('No saved watches')).toBeVisible()
-  await page.getByRole('button',{name:'New watch'}).click()
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await click('Profile')
+  await page.getByLabel('Display name').selectOption('Night owl')
+  await page.getByLabel('Notify me about new watch matches').uncheck()
+  await click('Save preferences')
+  await click('New watch')
+  await expect(page.getByLabel('Notify me in SlotCycle')).not.toBeChecked()
+  await page.getByLabel('Max total (₹)').fill('450')
+  await page.reload()
+  await click('Watches')
+  await click('New watch')
+  await expect(page.getByLabel('Max total (₹)')).toHaveValue('450')
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Save a watch')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button',{name:'New watch'})).toBeFocused()
   await nav.getByRole('button',{name:'Alerts',exact:true}).click()
   await expect(page.getByText('No alerts yet')).toBeVisible()
   expect(await page.locator('html').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  offline=true
+  await click('Refresh offers')
+  await expect(page.getByText(/Only read-only examples/)).toBeVisible()
+  await expect(page.locator('.show')).toHaveCount(6)
+  await page.locator('.show').first().click()
+  await expect(page.getByRole('button',{name:'Request tickets'})).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  offline=false
+  await click('Try again')
+  await expect(nav).toBeVisible()
   await page.getByText('Switch to holder').click()
   await expect(page.getByText(/Private demo · Ticket holder/)).toBeVisible()
+  await expect(page.getByText('Profile · Night owl')).toHaveCount(0)
   await expect(page.getByText('No bookings in your wallet')).toBeVisible()
   await page.reload()
   await expect(page.getByText(/Private demo · Ticket holder/)).toBeVisible()

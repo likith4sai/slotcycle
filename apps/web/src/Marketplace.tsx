@@ -1,10 +1,12 @@
+import type { ReactNode } from 'react'
+import { DraftKey, useDraft } from './drafts.ts'
 import { Alerts, Watches, WatchEditor } from './Watches.tsx'
 import type { Draft } from './Watches.tsx'
 import type { Watch, Notice } from './market.ts'
 import { SafetyForm, ReviewQueue } from './Safety.tsx'
 import type { SafetyDialog } from './Safety.tsx'
 import { RateLimitError } from './session.ts'
-import { currentMatch, currentSwap, swapLegs } from './market.ts'
+import { currentMatch, currentSwap, deadline, priority, swapLegs } from './market.ts'
 import { SwapEditor, SwapLeg, SwapMatches } from './Swaps.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { Compass, Wallet, Inbox, Bookmark, Bell, RefreshCw } from 'lucide-react'
@@ -21,7 +23,7 @@ type Submit = (action:string, params:Intent['params'])=>void
 
 function Editor({ booking, submit }: { booking:Booking, submit:Submit }) {
   const editing = booking.status === 'active'
-  const [amount,setAmount] = useState((booking.totalPaise/100).toFixed(2))
+  const [amount,setAmount] = useDraft((booking.totalPaise/100).toFixed(2))
   const [review,setReview] = useState(false)
   const total = paise(amount)
   const valid = total !== null && total > 0 && total <= booking.face
@@ -92,7 +94,12 @@ function Decision({ selected,submit,requested,choose,demo }: {selected:Selection
       <button className="action" onClick={()=>swapSubmit(action,{id:(action==='confirm'||action==='cancel')?row.reservation:row.id,version:row.version})}>{labels[action]}</button>
     </>
   }
-  if (kind==='decline'||kind==='retract') return null
+  if (kind==='decline'||kind==='retract') return <>
+    <Summary show={row} total={row.totalPaise} />
+    <p className="hint">Only this request will close. The listing and other requests stay open.</p>
+    <button className="action" onClick={()=>submit(kind==='decline'?'decline_request':'withdraw_request',
+      {proposal_id:row.id,expected_version:row.version})}>{kind==='decline'?'Decline request':'Withdraw request'}</button>
+  </>
   const [label,help] = {
     request:['Request tickets','A request does not reserve seats. The holder chooses which request to approve.'],
     withdraw:['Withdraw offer','This removes the offer and closes pending requests. You can list it again before cutoff.'],
@@ -122,7 +129,7 @@ function Decision({ selected,submit,requested,choose,demo }: {selected:Selection
 }
 
 const statusLabels:Record<string,string> = {
-  removed:'Removed', available:'Ready to list', active:'Listed', pending:'Requested', held:'On hold',
+  requested:'Requested', approved:'Hold started', removed:'Removed', available:'Ready to list', active:'Listed', pending:'Requested', held:'On hold',
   changed:'Price changed', withdrawn:'Withdrawn', declined:'Declined', completed:'Completed', conflict:'Another request approved',
   expired:'Expired', cancelled:'Cancelled',
 }
@@ -132,8 +139,9 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
   const swap = wallet ? !!row.swapPreferences : !!row.counter
   const legs = !wallet ? swapLegs(row) : null
   const seconds = !wallet && row.expires ? Math.max(0,Math.ceil((row.expires-now)/1000)) : null
+  const end = wallet ? row.startsAt-cutoff : deadline(row)
   const expired = (row.status === 'held' && seconds === 0) ||
-    (['available','active','pending','held'].includes(row.status) && Math.min(row.startsAt,!wallet && row.counter ? row.counter.startsAt : row.startsAt)-cutoff <= now)
+    (['available','active','pending','held'].includes(row.status) && end <= now)
   const state = expired ? 'expired' : row.status
   return <article className={'show ticket-row'+(legs?' has-swap':'')}>
     <Poster show={row} />
@@ -149,7 +157,19 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
       {wallet && !swap && state==='active' && <p className="meta">{demand || 0} interested {demand===1?'person':'people'}</p>}
       {state !== 'available' && !swap && <p className="total">{price(row.totalPaise)} total</p>}
       {legs && <div className="swap-pair"><SwapLeg label="You give" show={legs.give}/><SwapLeg label="You receive" show={legs.receive}/></div>}
-      {state === 'held' && seconds !== null && <p className="countdown" role="timer">Time left {Math.floor(seconds/60)}m {seconds%60}s</p>}
+      {['active','pending'].includes(state) && <p className="meta">Closes {showDay(end)} · {showTime(end)} IST</p>}
+      {!wallet && state==='held' && seconds!==null && <>
+        <p className="meta">{row.owner?'Waiting for confirmation':'Confirm'} by {showTime(end)} IST</p>
+        <p className={seconds<=60?'countdown urgent':'countdown'} role="timer">Time left {Math.floor(seconds/60)}m {seconds%60}s</p>
+        <span className="sr-only" role="status">{seconds<=60?'Less than a minute left to confirm.':''}</span>
+      </>}
+      {!wallet && !!row.timeline?.length && <details className="timeline">
+        <summary>Request history</summary>
+        <ol>{row.timeline.map((event,index)=><li key={index}>
+          {event.action==='changed' && swap?'Preferences changed':statusLabels[event.action] ?? event.action}
+          <time dateTime={event.at}>{showDay(Date.parse(event.at))} · {showTime(Date.parse(event.at))} IST</time>
+        </li>)}</ol>
+      </details>}
       <div className="actions">
         {wallet && state === 'available' && <><button className="action" onClick={()=>choose({kind:'edit',row})}>Create offer</button>
           <button className="minor" onClick={()=>choose({kind:'swap-edit',row})}>List for swap</button></>}
@@ -159,9 +179,9 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
         </>}
         {!wallet && row.owner && state === 'pending' && <>
           <button className="action" onClick={()=>choose({kind:'approve',row})}>{swap?'Review swap':'Review request'}</button>
-          {swap && <button className="minor" onClick={()=>choose({kind:'decline',row})}>Decline</button>}
+          <button className="minor" onClick={()=>choose({kind:'decline',row})}>Decline</button>
         </>}
-        {!wallet && !row.owner && state==='pending' && swap && <button className="minor" onClick={()=>choose({kind:'retract',row})}>Withdraw proposal</button>}
+        {!wallet && !row.owner && state==='pending' && <button className="minor" onClick={()=>choose({kind:'retract',row})}>{swap?'Withdraw proposal':'Withdraw request'}</button>}
         {!wallet && row.reportListing && row.reportVersion && ['pending','held'].includes(state) &&
           <button className="link" onClick={()=>choose({kind:'report',target:{id:row.reportListing!,version:row.reportVersion!,title:row.title}})}>Report listing</button>}
         {!wallet && state === 'held' && <>
@@ -174,6 +194,7 @@ function TicketRow({row,now,choose,demand}: {demand?:number, row:Booking | Activ
 }
 
 const success:Record<string,string> = {
+  decline_request:'Request declined.', withdraw_request:'Request withdrawn.',
   safety_command:'Report submitted.', watch_command:'Watch saved.', swap_command:'Swap updated.',
   publish_listing:'Offer published.', revise_listing:'Price updated.', withdraw_listing:'Offer withdrawn.',
   request_offer:'Request sent.', approve_proposal:'Hold started.', cancel_reservation:'Hold cancelled.',
@@ -201,7 +222,7 @@ function recover(key:string): Intent | null {
 const tabs = ['Discover','Wallet','Watches','Activity','Alerts'] as const
 type Tab = typeof tabs[number]
 
-export function Marketplace({client,identity}: {client:SessionClient,identity:Identity}) {
+export function Marketplace({client,identity,fallback,muted}: {client:SessionClient,identity:Identity,fallback:ReactNode,muted:boolean}) {
   const actor = 'member' in identity.actors ? identity.actors.member :
     identity.active === 'holder' ? identity.actors.holder : identity.actors.seeker
   const context = {expected_scope:identity.scope,expected_actor:actor}
@@ -210,6 +231,14 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
   const [data,setData] = useState<Snapshot | null>(null)
   const [selected,choose] = useState<Selection | null>(null)
   const [draft,edit] = useState<Draft | null>(null)
+  const draftKey = draft ? key+':watch:'+(draft.saved ? draft.saved.id+':'+draft.saved.version : 'new') :
+    selected && (selected.kind==='edit'||selected.kind==='swap-edit') ?
+      key+':'+selected.kind+':'+selected.row.booking+':'+selected.row.version : ''
+  function dismiss() {
+    if (draftKey) sessionStorage.removeItem(draftKey)
+    choose(null)
+    edit(null)
+  }
   const [focusId,focus] = useState('')
   const [now,tick] = useState(0)
   const [notice,notify] = useState('')
@@ -234,6 +263,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     } catch {
       if (id === generation.current) {
         choose(null)
+        edit(null)
         setData(null)
         fail(true)
       }
@@ -244,6 +274,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     attached.current = true
     const update = ()=>{ if (!document.hidden) void refresh() }
     const timer = window.setInterval(()=>tick(clock.current+performance.now()),1000)
+    window.addEventListener('online',update)
     const polling = window.setInterval(update,30000)
     window.addEventListener('focus',update)
     document.addEventListener('visibilitychange',update)
@@ -253,10 +284,20 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
       generation.current++
       window.clearInterval(timer)
       window.clearInterval(polling)
+      window.removeEventListener('online',update)
       window.removeEventListener('focus',update)
       document.removeEventListener('visibilitychange',update)
     }
   },[])
+
+  useEffect(()=>{
+    if (!data) return
+    const remaining = data.activity.filter(row=>row.status==='held' || row.status==='pending')
+      .map(row=>deadline(row)-data.serverTime).filter(ms=>ms>0)
+    if (!remaining.length) return
+    const timer = window.setTimeout(()=>{ if (!document.hidden) void refresh() },Math.min(...remaining)+50)
+    return ()=>window.clearTimeout(timer)
+  },[data])
 
   async function send(intent:Intent) {
     if (writing.current) return
@@ -273,6 +314,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
       if (typeof result?.ok !== 'boolean') throw Error('Unconfirmed')
       sessionStorage.removeItem(key)
       remember(null)
+      if (result.ok && intent.draft?.startsWith(key+':')) sessionStorage.removeItem(intent.draft)
       const op = intent.params.operation
       if (result.ok && intent.action==='safety_command') {
         if (op!=='read') notify(op==='report' ? 'Report submitted.' : op==='remove' ? 'Listing removed.' : 'Report dismissed.')
@@ -305,7 +347,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     }
   }
   function submit(action:string,params:Intent['params']) {
-    void send({action,params:{...params,command_key:crypto.randomUUID()}})
+    void send({action,draft:draftKey,params:{...params,command_key:crypto.randomUUID()}})
   }
 
   function act(operation:string,args:Record<string,unknown>) {
@@ -336,9 +378,20 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
     }
   }
   const unread = data?.alerts.filter(n=>!n.read).length || 0
-  const requests = data?.activity.filter(p=>p.status === 'pending' || p.status === 'held') || []
+  const requests = data?.activity.filter(p=>priority(p,now)<4) || []
+  const activity = data?.activity.filter(row=>!focusId || row.id===focusId).sort((a,b)=>{
+    const rank=priority(a,now)
+    return rank-priority(b,now) || (rank===4 ? 0 : deadline(a)-deadline(b))
+  }) ?? []
+  const ended = selected && 'row' in selected &&
+    ('owner' in selected.row ? deadline(selected.row) : Math.min(selected.row.startsAt,
+      selected.kind==='swap-propose'?selected.match.other.startsAt:Infinity)-cutoff)<=now
+  const wallet = (swap:boolean)=>{
+    go('Wallet')
+    notify(swap?'Choose List for swap, then check Watches for mutual matches.':'Choose Create offer on a booking that is ready to list.')
+  }
   return <>
-    <nav className="market-nav" aria-label="Marketplace">
+    {!failed && <nav className="market-nav" aria-label="Marketplace">
       {tabs.map((label,i)=>{
         const Icon = [Compass,Wallet,Bookmark,Inbox,Bell][i]!
         return <button key={label} aria-current={tab === label ? 'page' : undefined}
@@ -350,18 +403,19 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
         </button>
       })}
       <button className="refresh" aria-label="Refresh offers" onClick={()=>void refresh()}><RefreshCw size={19} aria-hidden="true"/></button>
-    </nav>
+    </nav>}
     <span className="sr-only" id="unread-count">{unread} unread alerts</span>
     <span className="sr-only" id="request-count">{requests.length} active requests or holds</span>
     {data?.reviews && data.reviews.length>0 && tab!=='Activity' &&
       <button className="link" onClick={()=>{focus('');go('Activity')}}>Review reports ({data.reviews.length})</button>}
-    {notice && <p className="notice" role="status">{notice}</p>}
+    {!failed && notice && <p className="notice" role="status">{notice}</p>}
     {saving && <p role="status">Saving and checking the latest status…</p>}
     {retry && !saving && <div className="notice" role="alert">
       The response was lost. Check the same request again before continuing.
       <button className="minor" onClick={()=>void send(retry)}>Retry safely</button>
     </div>}
-    {failed && <p role="alert">Could not load your bookings. <button className="link" onClick={()=>void refresh()}>Try again</button></p>}
+    {failed && <><p className="notice" role="alert">Your bookings are unavailable. Only read-only examples are shown.
+      <button className="link" onClick={()=>void refresh()}>Try again</button></p>{fallback}</>}
     {!data && !failed && <p role="status">Loading your sample bookings…</p>}
     {data && <div className="market-content" aria-busy={saving} inert={saving || Boolean(retry)}>
       {tab === 'Watches' ? <><Watches data={data} now={now} act={act} edit={edit}
@@ -369,7 +423,7 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
         <SwapMatches data={data} now={now} open={(match,row)=>choose({kind:'swap-propose',row,match})}/></> :
         tab === 'Alerts' ? <Alerts data={data} now={now} visit={visit} /> :
         tab === 'Discover' ?
-        <Discovery shows={data.offers} now={now} live watch={filters=>edit({filters})} list={()=>go('Wallet')} choose={row=>choose({kind:'request',row})} /> :
+        <Discovery shows={data.offers} now={now} live watch={filters=>edit({filters})} list={wallet} choose={row=>choose({kind:'request',row})} /> :
         <>
           <p className="eyebrow">Simulation only · No payments</p>
           <h1>{tab === 'Wallet' ? 'My wallet' : 'Activity'}<span>.</span></h1>
@@ -377,27 +431,32 @@ export function Marketplace({client,identity}: {client:SessionClient,identity:Id
             'Offer a whole booking at or below its face value, or list it for an equal-value swap. Listings close 15 minutes before showtime.' :
             'Requests do not reserve seats. A hold starts when the holder approves.'}
             {identity.kind === 'demo' && ' Switch roles above to see the other side.'}</p>
+          {tab==='Activity' && <button className="minor" onClick={()=>wallet(false)}>List tickets</button>}
           {tab==='Activity' && data.reviews && <ReviewQueue reports={data.reviews} open={review=>choose({kind:'review',review})}/>}
           {tab==='Activity' && focusId && <button className="link" onClick={()=>focus('')}>Show all activity</button>}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="shows ticket-grid">
             {tab === 'Wallet' ? data.wallet.map(row=>
               <TicketRow key={row.booking} demand={row.id ? data.demand[row.id] : 0} row={row} now={now} choose={choose}/>) :
-              data.activity.filter(row=>!focusId || row.id===focusId).map(row=><TicketRow key={row.id} row={row} now={now} choose={choose}/>)}
+              activity.map(row=><TicketRow key={row.id} row={row} now={now} choose={choose}/>)}
           </div>
           {tab === 'Wallet' && !data.wallet.length && <div className="empty">
             <Wallet size={26} aria-hidden="true"/>
             <h3>No bookings in your wallet</h3><p>Bookings you own will appear here.</p>
           </div>}
-          {tab === 'Activity' && !data.activity.length && <div className="empty">
+          {tab === 'Activity' && !activity.length && <div className="empty">
             <Inbox size={26} aria-hidden="true"/>
-            <h3>No activity yet</h3><p>Your requests and holds will appear here.</p>
+            <h3>{focusId?'This request is unavailable':'No activity yet'}</h3><p>Your requests and holds will appear here.</p>
+            <button className="minor" onClick={()=>{focus('');go('Discover')}}>Browse tickets</button>
           </div>}
         </>}
     </div>}
-    {draft && <Modal close={()=>edit(null)}><WatchEditor draft={draft} now={now} act={act}/></Modal>}
-    {selected && !saving && !retry && <Modal close={()=>choose(null)}>
+    <DraftKey.Provider value={draftKey}>
+    {draft && <Modal close={dismiss}><WatchEditor mutedByDefault={muted} draft={draft} now={now} act={act}/></Modal>}
+    {selected && !saving && !retry && <Modal close={dismiss}>
+      {ended ? <><h2 id="detail">Deadline passed</h2><p role="status">The deadline for this booking has passed. Close to see the latest status.</p></> :
       <Decision selected={selected} submit={submit} choose={choose} demo={identity.kind==='demo'}
-        requested={selected.kind === 'request' ? requests.some(r=>r.listing === selected.row.id) : selected.kind==='swap-propose' && requests.some(r=>r.counter && [r.listing,r.counter.id].includes(selected.match.own) && [r.listing,r.counter.id].includes(selected.match.other.id))} />
+        requested={selected.kind === 'request' ? requests.some(r=>r.listing === selected.row.id) : selected.kind==='swap-propose' && requests.some(r=>r.counter && [r.listing,r.counter.id].includes(selected.match.own) && [r.listing,r.counter.id].includes(selected.match.other.id))} />}
     </Modal>}
+    </DraftKey.Provider>
   </>
 }

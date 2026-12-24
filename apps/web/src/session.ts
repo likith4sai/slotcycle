@@ -5,7 +5,9 @@ export class RateLimitError extends Error {
   }
 }
 
-export type Config = { origin: string, key: string, google: boolean }
+export class ExpiredSession extends Error {}
+export type Config = { origin:string, key:string, google:boolean, captcha?:string }
+type Hosting = { project?:string, site?:string, current?:string, captcha?:string }
 export type Identity = {
   scope: string
   kind: 'shared' | 'demo'
@@ -17,12 +19,18 @@ type Session = { access: string, refresh: string, expires: number }
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const invalid = 'Invalid session response. Sign in again.'
 
-export function configuration(url = '', key = '', google = ''): Config | null {
+export function configuration(url='', key='', google='', host:Hosting={}):Config | null {
   if (!url && !key) return null
-  // Local development only. Never send an access token to a configurable remote host.
-  if (!/^http:\/\/(127\.0\.0\.1|localhost):54321\/?$/.test(url) ||
-      !/^sb_publishable_[a-zA-Z0-9_-]+$/.test(key)) throw Error('Local sign-in configuration is invalid.')
-  return { origin: new URL(url).origin, key, google: google === 'true' }
+  if (!/^sb_publishable_[a-zA-Z0-9_-]+$/.test(key)) throw Error('Invalid public key.')
+  if (/^http:\/\/(127\.0\.0\.1|localhost):54321\/?$/.test(url) &&
+    (!host.current || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(host.current))) {
+    return {origin:new URL(url).origin,key,google:google==='true'}
+  }
+  if (!host.project || !/^[a-z0-9]{20}$/.test(host.project) ||
+    url!=='https://'+host.project+'.supabase.co' || !host.site || host.current!==host.site ||
+    !/^https:\/\/[a-z0-9.-]+$/.test(host.site) || !host.captcha || !/^[a-zA-Z0-9_-]{10,100}$/.test(host.captcha))
+    throw Error('Hosted sign-in configuration is invalid.')
+  return {origin:url,key,google:google==='true',captcha:host.captcha}
 }
 
 export function parseIdentity(value: unknown): Identity {
@@ -47,6 +55,8 @@ export class SessionClient {
   config: Config
   storage: Storage
   prefix: string
+  expired?:()=>void
+  private refreshing?:Promise<Session>
   constructor(config: Config, storage: Storage) {
     this.config = config
     this.storage = storage
@@ -81,7 +91,11 @@ export class SessionClient {
         const retry=Number(response.headers.get('Retry-After') || info?.details)
         throw new RateLimitError(Number.isSafeInteger(retry) && retry>0 ? retry : 60)
       }
-      if (response.status === 401 || response.status === 403) throw Error('Session unavailable. Sign out and try again.')
+      // A valid session can be forbidden from one action or stale demo scope.
+      if (response.status===403 && path.startsWith('/rest/')) throw Error('Session unavailable for this action.')
+      if (response.status === 401 || response.status === 403 ||
+          (response.status===400 && path.endsWith('grant_type=refresh_token')))
+        throw new ExpiredSession('Session unavailable. Sign in again to restore access.')
       throw Error('Sign-in service unavailable. Please retry.')
     }
     if (path.startsWith('/auth/v1/logout')) return null
@@ -99,8 +113,11 @@ export class SessionClient {
     return s
   }
 
-  async guest() {
-    if (!this.saved) await this.authenticate('signup', { data: {} })
+  async guest(captcha?:string) {
+    if (!this.saved) {
+      if (this.config.captcha && !captcha) throw Error('Complete verification first.')
+      await this.authenticate('signup', captcha ? {data:{},gotrue_meta_security:{captcha_token:captcha}} : {data:{}})
+    }
     return this.command('open_session')
   }
 
@@ -137,10 +154,21 @@ export class SessionClient {
     if (!/^[a-z_]+$/.test(action)) throw Error('Invalid action.')
     let session = this.saved
     if (!session) throw Error('Please sign in again.')
-    if (session.expires <= Date.now() + 30000) {
-      session = await this.authenticate('token?grant_type=refresh_token', { refresh_token: session.refresh })
+    try {
+      if (session.expires <= Date.now() + 30000) {
+        this.refreshing ??= this.authenticate('token?grant_type=refresh_token',{refresh_token:session.refresh})
+          .finally(()=>{ this.refreshing=undefined })
+        session = await this.refreshing
+      }
+      return await this.post('/rest/v1/rpc/' + action, params, session.access)
+    } catch (error) {
+      if (error instanceof ExpiredSession && this.saved?.access===session.access) {
+        this.storage.removeItem(this.prefix)
+        this.storage.removeItem('discovery')
+        this.expired?.()
+      }
+      throw error
     }
-    return this.post('/rest/v1/rpc/' + action, params, session.access)
   }
 
   clearSession() {

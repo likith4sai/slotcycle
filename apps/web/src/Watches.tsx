@@ -1,3 +1,4 @@
+import { useDraft } from './drafts.ts'
 import { useState } from 'react'
 import { Bell, BellOff } from 'lucide-react'
 import { sampleShows, showDay, showTime, price, cutoff } from './catalog.ts'
@@ -11,6 +12,12 @@ const cinemas = [...new Set(sampleShows(0).map(s=>s.theatre))]
 const at = (ms:number) => showDay(ms) + ' · ' + showTime(ms) + ' IST'
 const chosen = (value:string) => value ? [value] : []
 
+function distance(startsAt:number,near:string) {
+  const at = new Date(startsAt+19800000)
+  const minutes = Math.abs(at.getUTCHours()*60+at.getUTCMinutes()-Number(near.slice(0,2))*60-Number(near.slice(3,5)))
+  return minutes ? minutes+' min from preferred time' : 'Preferred time'
+}
+
 function defaults(f:Filters,now:number):Criteria {
   const needle = f.query.trim().toLowerCase()
   const films = titles.filter(t=>t.toLowerCase().includes(needle))
@@ -20,11 +27,17 @@ function defaults(f:Filters,now:number):Criteria {
     languages:chosen(f.language),formats:chosen(f.format),cinemas:chosen(f.theatre),near:'',prefer:''}
 }
 
-export function WatchEditor({draft,now,act}:{draft:Draft,now:number,act:Action}) {
+export function WatchEditor({draft,now,act,mutedByDefault}:{draft:Draft,now:number,act:Action,mutedByDefault:boolean}) {
   const saved = draft.saved
-  const [c,set] = useState(()=>saved?.criteria ?? defaults(draft.filters??blank,now))
-  const [amount,budget] = useState(saved ? saved.criteria.max ? String(saved.criteria.max/100) : '' : draft.filters?.max || '')
-  const [muted,mute] = useState(saved?.muted ?? false)
+  const [form,update] = useDraft({
+    c:saved?.criteria ?? defaults(draft.filters??blank,now),
+    amount:saved ? saved.criteria.max ? String(saved.criteria.max/100) : '' : draft.filters?.max || '',
+    muted:saved?.muted ?? mutedByDefault,
+  })
+  const {c,amount,muted}=form
+  const set=(c:Criteria)=>update({...form,c})
+  const budget=(amount:string)=>update({...form,amount})
+  const mute=(muted:boolean)=>update({...form,muted})
   const change = (patch:Partial<Criteria>)=>set({...c,...patch})
   const max = amount ? paise(amount) : null
   const deadline = watchExpiry(c.day,c.to)
@@ -112,6 +125,7 @@ export function Watches({data,now,act,open,edit}:Props & {edit:(d:Draft)=>void})
           <span>{showTime(s.startsAt)} · {s.language} · {s.format} · {c.count===1?'1 seat':c.count+' together'}</span>
           <small>{[c.cinemas.length?'Cinema choice '+(c.cinemas.indexOf(s.theatre)+1):'Fits your time window',
             c.max ? c.max===s.totalPaise?'At budget':price(c.max-s.totalPaise)+' below budget':'Exact seat count',
+            c.near && distance(s.startsAt,c.near),
             c.prefer && (c.prefer===s.format?'Preferred format':'Alternative format')].filter(Boolean).join(' · ')}</small>
         </button>)}
       </article>
@@ -119,21 +133,23 @@ export function Watches({data,now,act,open,edit}:Props & {edit:(d:Draft)=>void})
   </>
 }
 
-const labels:Record<string,string>={removed:'Listing removed',match:'New match',swap_match:'New reciprocal swap',declined:'Swap declined',requested:'Incoming request',approved:'Booking on hold',
+const labels:Record<string,string>={removed:'Listing removed',match:'New match',swap_match:'New reciprocal swap',declined:'Request declined',requested:'Incoming request',approved:'Booking on hold',
   completed:'Handoff completed',expired:'Time expired',cancelled:'Hold cancelled',changed:'Price changed',
-  withdrawn:'Offer withdrawn',conflict:'Another request was approved'}
+  withdrawn:'Withdrawn',conflict:'Another request was approved'}
 
 export function Alerts({data,now,visit}:{data:Snapshot,now:number,visit:(n:Notice)=>void}) {
   return <><h1>Alerts<span>.</span></h1>
     {!data.alerts.length && <div className="empty"><Bell size={26} aria-hidden="true"/><h3>No alerts yet</h3><p>Matches and request updates will appear here.</p></div>}
     {data.alerts.map(n=>{
       const source=data.activity.find(a=>a.id===n.proposal) || data.offers.find(s=>s.id===n.listing) || data.swapMatches.find(m=>m.own===n.swapOwn && m.other.id===n.listing)?.other
+      const swap=source && 'counter' in source && source.counter
+      const label = swap ? ({declined:'Swap declined',completed:'Swap completed',changed:'Preferences changed'} as Record<string,string>)[n.action] : undefined
       const live=source && source.status==='held' && 'expires' in source && typeof source.expires==='number' && source.expires>now
       return <button key={n.id} className={'notice-row'+(n.read?'':' unread')} onClick={()=>visit(n)}>
-        <b>{labels[n.action]} · {n.title || source?.title || 'View details'}</b>
+        <b>{label || labels[n.action]} · {n.title || source?.title || 'View details'}</b>
         <span>{at(Date.parse(n.at))} · {n.read?'Read':'Unread'}</span>
         {live && source && 'expires' in source && typeof source.expires==='number' &&
-          <small>Confirm before {at(source.expires)} · {Math.ceil((source.expires-now)/1000)}s left</small>}
+          <small>Hold ends {at(source.expires)} · {Math.ceil((source.expires-now)/1000)}s left</small>}
       </button>
     })}
   </>
